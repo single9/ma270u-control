@@ -1,0 +1,542 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: ma270u\n"
+"Language: zh_TW\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Color mode does not support relative values"
+msgstr "色彩模式沒有相對值"
+
+msgid "{key} must be an array"
+msgstr "{key} 必須是陣列"
+
+msgid "Missing {key}"
+msgstr "缺少 {key}"
+
+msgid "{path}: invalid format"
+msgstr "{path} 格式錯誤"
+
+msgid "Time format is 22:00"
+msgstr "時間格式是 22:00"
+
+msgid ""
+"BenQ MA270U control tool; run without arguments to open the GUI\n"
+"\n"
+"Usage:\n"
+"  ma270u get [control...]           read current settings\n"
+"  ma270u set CONTROL VALUE          e.g. set brightness 60, set volume +5, set mode coding\n"
+"  ma270u profile list\n"
+"  ma270u profile save|apply|delete NAME\n"
+"  ma270u tray                       background service: tray icon and auto-switching\n"
+"  ma270u panel                      open the small panel at the pointer; bindable to a shortcut\n"
+"  ma270u schedule [add 22:00 PROFILE | delete 22:00]\n"
+"  ma270u app [add APP MODE | delete APP]\n"
+"  ma270u windows                    list names of open apps, for use with app\n"
+"\n"
+"Controls:"
+msgstr ""
+"BenQ MA270U 控制工具；不帶參數會開啟圖形介面\n"
+"\n"
+"用法：\n"
+"  ma270u get [項目...]              讀取目前設定\n"
+"  ma270u set 項目 值                例：set brightness 60、set volume +5、set mode coding\n"
+"  ma270u profile list\n"
+"  ma270u profile save|apply|delete 名稱\n"
+"  ma270u tray                       背景程式：系統匣圖示與自動切換\n"
+"  ma270u panel                      在游標旁開啟小面板，可綁定快速鍵\n"
+"  ma270u schedule [add 22:00 情境 | delete 22:00]\n"
+"  ma270u app [add 程式 色彩模式 | delete 程式]\n"
+"  ma270u windows                    列出開啟中的程式名稱，供 app 使用\n"
+"\n"
+"項目："
+
+msgid "off, red1–red10, green1–green10"
+msgstr "off、red1–red10、green1–green10"
+
+msgid "No control named \"{name}\"; run ma270u --help to see the list"
+msgstr "沒有「{name}」這個項目，執行 ma270u --help 查看清單"
+
+msgid "Unrecognized command"
+msgstr "看不懂的指令"
+
+msgid "Not supported in the current mode"
+msgstr "目前模式不支援"
+
+msgid "{key} {label}: {value}"
+msgstr "{key} {label}：{value}"
+
+msgid "{label} is not supported in the current mode"
+msgstr "目前模式不支援{label}"
+
+msgid "{name}: {value}"
+msgstr "{name}：{value}"
+
+msgid "No schedule entry at {time}"
+msgstr "沒有 {time} 的定時"
+
+msgid "No rule for \"{class}\""
+msgstr "沒有「{class}」的規則"
+
+msgid "Home directory not found"
+msgstr "找不到家目錄"
+
+msgid "Cannot read {path}"
+msgstr "無法讀取 {path}"
+
+msgid "Cannot save {path}"
+msgstr "無法儲存 {path}"
+
+msgid "Cannot find the program path"
+msgstr "找不到程式路徑"
+
+msgid "Cannot start the program"
+msgstr "無法啟動程式"
+
+msgid "Cannot wait for child process: {error}"
+msgstr "無法等待子行程：{error}"
+
+msgid "Cannot change the pause state"
+msgstr "無法變更暫停狀態"
+
+msgid "Cannot use {path}"
+msgstr "無法使用 {path}"
+
+msgid "The background service is already running"
+msgstr "背景程式已經在執行"
+
+msgid "Cannot stop the background service"
+msgstr "無法結束背景程式"
+
+msgid "MA270U background service"
+msgstr "MA270U 背景程式"
+
+msgid "Tray icon and auto-switching"
+msgstr "系統匣圖示與自動切換"
+
+msgid "Cannot remove {path}"
+msgstr "無法移除 {path}"
+
+msgid "Color Mode"
+msgstr "色彩模式"
+
+msgid "Coding"
+msgstr "編碼"
+
+msgid "ePaper"
+msgstr "電子紙"
+
+msgid "Cinema"
+msgstr "電影"
+
+msgid "Game"
+msgstr "遊戲"
+
+msgid "User"
+msgstr "使用者"
+
+msgid "Brightness"
+msgstr "亮度"
+
+msgid "Contrast"
+msgstr "對比"
+
+msgid "Sharpness"
+msgstr "銳利度"
+
+msgid "Low Blue Light"
+msgstr "低藍光"
+
+msgid "Brightness Intelligence"
+msgstr "智慧調光"
+
+msgid "Off"
+msgstr "關閉"
+
+msgid "Brightness + Color Temperature"
+msgstr "亮度＋色溫"
+
+msgid "Brightness Only"
+msgstr "僅亮度"
+
+msgid "Dimming Sensitivity"
+msgstr "調光靈敏度"
+
+msgid "Volume"
+msgstr "音量"
+
+msgid "Audio Mode"
+msgstr "音效模式"
+
+msgid "Standard"
+msgstr "標準"
+
+msgid "Dialogue"
+msgstr "對話"
+
+msgid "Music"
+msgstr "音樂"
+
+msgid "Mute"
+msgstr "靜音"
+
+msgid "Input Source"
+msgstr "輸入源"
+
+msgid "USB-C (unverified)"
+msgstr "USB-C (推測)"
+
+msgid "Display Scaling"
+msgstr "畫面縮放"
+
+msgid "Fill"
+msgstr "填滿"
+
+msgid "Keep Aspect Ratio"
+msgstr "維持比例"
+
+msgid "Square"
+msgstr "方形"
+
+msgid "Color Gamut"
+msgstr "色域"
+
+msgid "Native"
+msgstr "原生"
+
+msgid "Color Temperature"
+msgstr "色溫"
+
+msgid "Red Gain"
+msgstr "紅色增益"
+
+msgid "Green Gain"
+msgstr "綠色增益"
+
+msgid "Blue Gain"
+msgstr "藍色增益"
+
+msgid "Color Weakness Aid"
+msgstr "色弱輔助"
+
+msgid "Red Hue"
+msgstr "紅色相"
+
+msgid "Yellow Hue"
+msgstr "黃色相"
+
+msgid "Green Hue"
+msgstr "綠色相"
+
+msgid "Cyan Hue"
+msgstr "青色相"
+
+msgid "Blue Hue"
+msgstr "藍色相"
+
+msgid "Magenta Hue"
+msgstr "洋紅色相"
+
+msgid "Red Saturation"
+msgstr "紅飽和度"
+
+msgid "Yellow Saturation"
+msgstr "黃飽和度"
+
+msgid "Green Saturation"
+msgstr "綠飽和度"
+
+msgid "Cyan Saturation"
+msgstr "青飽和度"
+
+msgid "Blue Saturation"
+msgstr "藍飽和度"
+
+msgid "Magenta Saturation"
+msgstr "洋紅飽和度"
+
+msgid "AMA Response Time"
+msgstr "AMA 反應速度"
+
+msgid "High"
+msgstr "高"
+
+msgid "Premium"
+msgstr "最高"
+
+msgid "RGB Range"
+msgstr "RGB 範圍"
+
+msgid "Auto Detect"
+msgstr "自動偵測"
+
+msgid "Full 0–255"
+msgstr "完整 0–255"
+
+msgid "Limited 16–235"
+msgstr "有限 16–235"
+
+msgid "Backlight Control (HDR)"
+msgstr "背光控制 (HDR)"
+
+msgid "Auto Input Switching"
+msgstr "自動切換輸入源"
+
+msgid "Input Scan Time"
+msgstr "輸入源掃描時間"
+
+msgid "Short"
+msgstr "短"
+
+msgid "USB-C Configuration"
+msgstr "USB-C 設定"
+
+msgid "Keep USB-C Awake"
+msgstr "USB-C 保持喚醒"
+
+msgid "Charge While Off"
+msgstr "關機時持續充電"
+
+msgid "Power LED"
+msgstr "電源指示燈"
+
+msgid "Resolution Notice"
+msgstr "解析度提示"
+
+msgid "OSD Language"
+msgstr "OSD 語言"
+
+msgid "Unknown 0x{value}"
+msgstr "未知 0x{value}"
+
+msgid "On (on)"
+msgstr "開 (on)"
+
+msgid "Off (off)"
+msgstr "關 (off)"
+
+msgid "Red {level} / 10"
+msgstr "紅 {level} / 10"
+
+msgid "Green {level} / 10"
+msgstr "綠 {level} / 10"
+
+msgid "Expected a number from {min} to {max}, or +5 / -5"
+msgstr "需要 {min}–{max} 的數字，或 +5 / -5"
+
+msgid "Allowed values: {values}"
+msgstr "可用的值：{values}"
+
+msgid "Pause auto-switching"
+msgstr "暫停自動切換"
+
+msgid "MA270U Control"
+msgstr "MA270U 控制"
+
+msgid "MA270U brightness {value} (click to open the panel, scroll to adjust)"
+msgstr "MA270U 亮度 {value} (點一下開啟面板，滾輪調整亮度)"
+
+msgid "MA270U: not connected"
+msgstr "MA270U：未連線"
+
+msgid "Open panel"
+msgstr "開啟小面板"
+
+msgid "Profiles"
+msgstr "情境"
+
+msgid "Open control window"
+msgstr "開啟控制視窗"
+
+msgid "Quit"
+msgstr "結束"
+
+msgid "Cannot get the current time"
+msgstr "無法取得時間"
+
+msgid "Cannot read the color mode"
+msgstr "讀不到色彩模式"
+
+msgid "Cannot create the tray icon"
+msgstr "無法建立系統匣圖示"
+
+msgid "{error}; color mode will not follow apps"
+msgstr "{error}，不會依程式切換模式"
+
+msgid "X11 connection lost"
+msgstr "X11 連線中斷"
+
+msgid "The tray icon has stopped"
+msgstr "系統匣圖示已停止"
+
+msgid "The monitor did not respond correctly"
+msgstr "螢幕沒有正確回應"
+
+msgid "Failed to list I2C devices"
+msgstr "無法列出 I2C 裝置"
+
+msgid "No read/write permission for the I2C device; install data/60-ma270u-i2c.rules (see README)"
+msgstr "沒有 I2C 裝置的讀寫權限，請安裝 data/60-ma270u-i2c.rules (見 README)"
+
+msgid "No graphics card /dev/i2c-* found; load the i2c-dev kernel module first"
+msgstr "找不到顯示卡的 /dev/i2c-*，請先載入 i2c-dev 核心模組"
+
+msgid "{model} not found; check that the monitor is connected and DDC/CI is enabled"
+msgstr "找不到 {model}，請確認螢幕已接上並開啟 DDC/CI"
+
+msgid "Basic"
+msgstr "常用"
+
+msgid "Advanced Color"
+msgstr "進階色彩"
+
+msgid "Automation"
+msgstr "自動化"
+
+msgid "System"
+msgstr "系統"
+
+msgid "Picture"
+msgstr "畫面"
+
+msgid "Adjusts to ambient light; brightness may change on its own while enabled"
+msgstr "依環境光自動調整；開啟時亮度可能會自動變動"
+
+msgid "Sound"
+msgstr "聲音"
+
+msgid "Signal"
+msgstr "訊號"
+
+msgid "Tone"
+msgstr "色調"
+
+msgid "Color gamut, gamma and color temperature presets only work in \"User\" mode"
+msgstr "色域、Gamma 與預設色溫只在「使用者」模式下有效"
+
+msgid "Move left to enhance red, right to enhance green; 0 is off"
+msgstr "往左加強紅色，往右加強綠色，0 為關閉"
+
+msgid "Six-Axis Hue"
+msgstr "六軸色相"
+
+msgid "Six-Axis Saturation"
+msgstr "六軸飽和度"
+
+msgid "Backlight control only works in HDR mode"
+msgstr "背光控制只在 HDR 模式下有作用"
+
+msgid "USB-C and Charging"
+msgstr "USB-C 與充電"
+
+msgid "Other"
+msgstr "其他"
+
+msgid "Delete"
+msgstr "刪除"
+
+msgid "Background Service"
+msgstr "背景程式"
+
+msgid "Auto-switching needs the background service; scroll on its tray icon to adjust brightness"
+msgstr "自動切換需要背景程式執行；它會在系統匣顯示圖示，滾輪可調整亮度"
+
+msgid "Run background service"
+msgstr "執行背景程式"
+
+msgid "Start at login"
+msgstr "登入時自動啟動"
+
+msgid "The background service failed to start"
+msgstr "背景程式無法啟動"
+
+msgid "The background service did not stop"
+msgstr "背景程式沒有結束"
+
+msgid "Scheduled Profile Switching"
+msgstr "定時切換情境"
+
+msgid "Applied once at the set time; you can still adjust manually afterwards"
+msgstr "時間到時套用一次，之後仍可手動調整"
+
+msgid "Add"
+msgstr "新增"
+
+msgid "Save a profile on the \"Profiles\" page first"
+msgstr "請先在「情境」分頁儲存情境"
+
+msgid "Color Mode by Active App"
+msgstr "依使用中的程式切換色彩模式"
+
+msgid "Switches back when you leave the app; only open apps are listed"
+msgstr "離開該程式後會切回原本的模式；清單只列出開啟中的程式"
+
+msgid "App detection only works on X11 desktops"
+msgstr "只有在 X11 桌面才能偵測使用中的程式"
+
+msgid "Switch input source?"
+msgstr "切換輸入源？"
+
+msgid "If the new input has no signal, you must switch back with the buttons on the monitor."
+msgstr "切換後若該輸入源沒有訊號，需要用螢幕上的按鍵切回來。"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Switch"
+msgstr "切換"
+
+msgid "Save color mode, brightness intelligence, brightness, contrast, sharpness and low blue light, then apply in one click"
+msgstr "儲存色彩模式、智慧調光、亮度、對比、銳利度與低藍光，一鍵套用"
+
+msgid "Save current settings as…"
+msgstr "把目前設定存成…"
+
+msgid "Apply"
+msgstr "套用"
+
+msgid "Reload monitor settings"
+msgstr "重新讀取螢幕設定"
+
+msgid "Error: {error}"
+msgstr "錯誤：{error}"
+
+msgid "The monitor settings keep changing; try saving again later"
+msgstr "螢幕的設定一直在變動，請稍後再儲存"
+
+msgid "Failed to read {label}"
+msgstr "讀取{label}失敗"
+
+msgid "{label}: value {value} is not allowed"
+msgstr "{label}：不允許的值 {value}"
+
+msgid "Failed to write {label}"
+msgstr "{label}寫入失敗"
+
+msgid "The monitor did not accept {label}: {value} (an HDR signal is required)"
+msgstr "螢幕沒有接受 {label}：{value}，需要 HDR 訊號"
+
+msgid "The monitor did not accept {label}: {value}"
+msgstr "螢幕沒有接受 {label}：{value}"
+
+msgid "MA270U Panel"
+msgstr "MA270U 面板"
+
+msgid "More settings"
+msgstr "更多設定"
+
+msgid "Cannot open the panel"
+msgstr "無法開啟小面板"
+
+msgid "No profile named \"{name}\""
+msgstr "沒有名為「{name}」的情境"
+
+msgid ", "
+msgstr "、"
+
+msgid "Cannot connect to X11"
+msgstr "無法連線到 X11"
+
+msgid "Screen not found"
+msgstr "找不到螢幕"

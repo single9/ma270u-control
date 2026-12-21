@@ -1,7 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=MA270U 控制
-Comment=調整 BenQ MA270U 的亮度、色彩、音量與輸入源
+Name=MA270U Control
+Name[zh_TW]=MA270U 控制
+Comment=Adjust brightness, color, volume, and input on BenQ MA270U
+Comment[zh_TW]=調整 BenQ MA270U 的亮度、色彩、音量與輸入源
 Exec=@BIN@
 Icon=video-display
 Categories=Settings;HardwareSettings;

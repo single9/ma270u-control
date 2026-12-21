@@ -5,6 +5,7 @@ mod controls;
 mod daemon;
 mod ddc;
 mod gui;
+mod i18n;
 mod monitor;
 mod panel;
 mod profiles;
@@ -21,7 +22,10 @@ fn main() -> ExitCode {
     match cli::run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("錯誤：{e:#}");
+            eprintln!(
+                "{}",
+                i18n::tf("Error: {error}", &[("error", &format!("{e:#}"))])
+            );
             ExitCode::FAILURE
         }
     }

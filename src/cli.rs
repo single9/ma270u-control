@@ -4,51 +4,57 @@ use anyhow::{Context, Result, bail};
 
 use crate::automation::{Rules, format_time, parse_mode, parse_time};
 use crate::controls::{self, CONTROLS, Control, Kind};
+use crate::i18n::{tf, tr};
 use crate::monitor::Monitor;
 use crate::windows::Windows;
 use crate::{daemon, panel, profiles};
 
 const USAGE: &str = "\
-BenQ MA270U 控制工具；不帶參數會開啟圖形介面
+BenQ MA270U control tool; run without arguments to open the GUI
 
-用法：
-  ma270u get [項目...]              讀取目前設定
-  ma270u set 項目 值                例：set brightness 60、set volume +5、set mode coding
+Usage:
+  ma270u get [control...]           read current settings
+  ma270u set CONTROL VALUE          e.g. set brightness 60, set volume +5, set mode coding
   ma270u profile list
-  ma270u profile save|apply|delete 名稱
-  ma270u tray                       背景程式：系統匣圖示與自動切換
-  ma270u panel                      在游標旁開啟小面板，可綁定快速鍵
-  ma270u schedule [add 22:00 情境 | delete 22:00]
-  ma270u app [add 程式 色彩模式 | delete 程式]
-  ma270u windows                    列出開啟中的程式名稱，供 app 使用
+  ma270u profile save|apply|delete NAME
+  ma270u tray                       background service: tray icon and auto-switching
+  ma270u panel                      open the small panel at the pointer; bindable to a shortcut
+  ma270u schedule [add 22:00 PROFILE | delete 22:00]
+  ma270u app [add APP MODE | delete APP]
+  ma270u windows                    list names of open apps, for use with app
 
-項目：";
+Controls:";
 
 fn usage() -> String {
-    let mut out = USAGE.to_string();
+    let mut out = tr(USAGE).to_string();
     for control in CONTROLS {
         let values = match control.kind {
             Kind::Range { min, max } => format!("{min}–{max}"),
             Kind::Switch { .. } => "on, off".into(),
-            Kind::ColorWeak => "off、red1–red10、green1–green10".into(),
+            Kind::ColorWeak => tr("off, red1–red10, green1–green10").into(),
             Kind::Choice(list) => controls::keys(list),
         };
-        out += &format!("\n  {:12} {} ({values})", control.name, control.label);
+        let label = control.display_label();
+        out += &format!("\n  {:12} {label} ({values})", control.name);
     }
     out
 }
 
 fn lookup(name: &str) -> Result<&'static Control> {
-    controls::find(name)
-        .with_context(|| format!("沒有「{name}」這個項目，執行 ma270u --help 查看清單"))
+    controls::find(name).with_context(|| {
+        tf(
+            "No control named \"{name}\"; run ma270u --help to see the list",
+            &[("name", name)],
+        )
+    })
 }
 
 fn minute(text: &str) -> Result<u16> {
-    parse_time(text).context("時間格式是 22:00")
+    parse_time(text).context(tr("Time format is 22:00"))
 }
 
 fn unknown() -> Result<()> {
-    bail!("看不懂的指令\n\n{}", usage())
+    bail!("{}\n\n{}", tr("Unrecognized command"), usage())
 }
 
 fn get(names: &[&str]) -> Result<()> {
@@ -64,10 +70,15 @@ fn get(names: &[&str]) -> Result<()> {
     for control in list {
         let value = monitor
             .read(control)?
-            .map_or("目前模式不支援".into(), |value| {
+            .map_or(tr("Not supported in the current mode").into(), |value| {
                 control.describe(value)
             });
-        println!("{:12} {}：{value}", control.name, control.label);
+        let args = [
+            ("key", &*format!("{:12}", control.name)),
+            ("label", control.display_label()),
+            ("value", &value),
+        ];
+        println!("{}", tf("{key} {label}: {value}", &args));
     }
     Ok(())
 }
@@ -76,9 +87,10 @@ fn set(name: &str, text: &str) -> Result<()> {
     let control = lookup(name)?;
     let mut monitor = Monitor::open()?;
     let value = control.parse(text, || {
-        monitor
-            .read(control)?
-            .with_context(|| format!("目前模式不支援{}", control.label))
+        monitor.read(control)?.with_context(|| {
+            let args = [("label", control.display_label())];
+            tf("{label} is not supported in the current mode", &args)
+        })
     })?;
     monitor.write(control, value)
 }
@@ -87,7 +99,8 @@ fn profile(args: &[&str]) -> Result<()> {
     match *args {
         ["list"] => {
             for (name, values) in profiles::load()? {
-                println!("{name}：{}", profiles::summary(&values));
+                let args = [("name", &*name), ("value", &profiles::summary(&values))];
+                println!("{}", tf("{name}: {value}", &args));
             }
             Ok(())
         }
@@ -117,7 +130,7 @@ fn schedule(args: &[&str]) -> Result<()> {
         ["delete", time] => {
             let minute = minute(time)?;
             if !rules.remove_slot(minute) {
-                bail!("沒有 {time} 的定時");
+                bail!(tf("No schedule entry at {time}", &[("time", time)]));
             }
         }
         _ => return unknown(),
@@ -138,7 +151,7 @@ fn app(args: &[&str]) -> Result<()> {
         ["add", class, mode] => rules.set_app(class, parse_mode(mode)?),
         ["delete", class] => {
             if !rules.remove_app(class) {
-                bail!("沒有「{class}」的規則");
+                bail!(tf("No rule for \"{class}\"", &[("class", class)]));
             }
         }
         _ => return unknown(),

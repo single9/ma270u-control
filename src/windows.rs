@@ -6,6 +6,8 @@ use x11rb::errors::ReplyError;
 use x11rb::protocol::xproto::{Atom, AtomEnum, ConfigureWindowAux, ConnectionExt, Window};
 use x11rb::rust_connection::RustConnection;
 
+use crate::i18n::tr;
+
 /// 與 X11 伺服器的連線。
 pub struct Windows {
     conn: RustConnection,
@@ -18,12 +20,17 @@ pub struct Windows {
 impl Windows {
     /// 連線到 `DISPLAY` 指定的 X11 伺服器。
     pub fn connect() -> Result<Self> {
-        Self::open().context("無法連線到 X11")
+        Self::open().context(tr("Cannot connect to X11"))
     }
 
     fn open() -> Result<Self> {
         let (conn, screen) = x11rb::connect(None)?;
-        let root = conn.setup().roots.get(screen).context("找不到螢幕")?.root;
+        let root = conn
+            .setup()
+            .roots
+            .get(screen)
+            .context(tr("Screen not found"))?
+            .root;
         let atom =
             |name: &[u8]| -> Result<Atom> { Ok(conn.intern_atom(false, name)?.reply()?.atom) };
         let active = atom(b"_NET_ACTIVE_WINDOW")?;

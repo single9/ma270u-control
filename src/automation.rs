@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
+use crate::i18n::{tf, tr};
 use crate::{config, controls};
 
 const DAY: i64 = 24 * 60;
@@ -46,13 +47,15 @@ pub fn format_time(minute: u16) -> String {
 
 /// 色彩模式的英文代號轉成值。
 pub fn parse_mode(key: &str) -> Result<i32> {
-    controls::get("mode").parse(key, || bail!("色彩模式沒有相對值"))
+    controls::get("mode").parse(key, || {
+        bail!(tr("Color mode does not support relative values"))
+    })
 }
 
 fn entries<'a>(json: &'a Value, key: &str) -> Result<&'a [Value]> {
     match json.get(key) {
         Some(Value::Array(list)) => Ok(list),
-        Some(_) => bail!("{key} 必須是陣列"),
+        Some(_) => bail!(tf("{key} must be an array", &[("key", key)])),
         None => Ok(&[]),
     }
 }
@@ -61,7 +64,7 @@ fn text<'a>(entry: &'a Value, key: &str) -> Result<&'a str> {
     entry
         .get(key)
         .and_then(Value::as_str)
-        .with_context(|| format!("缺少 {key}"))
+        .with_context(|| tf("Missing {key}", &[("key", key)]))
 }
 
 impl Rules {
@@ -81,9 +84,10 @@ impl Rules {
 
     fn load_from(path: &Path) -> Result<Self> {
         match config::read_json(path)? {
-            Some(json) => {
-                Self::from_json(&json).with_context(|| format!("{} 格式錯誤", path.display()))
-            }
+            Some(json) => Self::from_json(&json).with_context(|| {
+                let path = path.display().to_string();
+                tf("{path}: invalid format", &[("path", &path)])
+            }),
             None => Ok(Self::default()),
         }
     }
@@ -91,7 +95,7 @@ impl Rules {
     fn from_json(json: &Value) -> Result<Self> {
         let mut rules = Self::default();
         for entry in entries(json, "schedule")? {
-            let minute = parse_time(text(entry, "time")?).context("時間格式是 22:00")?;
+            let minute = parse_time(text(entry, "time")?).context(tr("Time format is 22:00"))?;
             rules.set_slot(minute, text(entry, "profile")?);
         }
         for entry in entries(json, "apps")? {

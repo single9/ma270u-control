@@ -4,11 +4,21 @@
 
 use anyhow::{Context, Result, bail};
 
+use crate::i18n::{tf, tr};
+
 /// 選項清單中的一項。
 pub struct Choice {
     pub key: &'static str,
     pub value: i32,
+    /// 英文名稱 (`msgid`)；顯示時用 `display_label`
     pub label: &'static str,
+}
+
+impl Choice {
+    /// 目前語系的名稱。
+    pub fn display_label(&self) -> &'static str {
+        tr(self.label)
+    }
 }
 
 /// 項目的值型態。
@@ -30,6 +40,7 @@ pub enum Kind {
 pub struct Control {
     pub name: &'static str,
     pub code: u8,
+    /// 英文名稱 (`msgid`)；顯示時用 `display_label`
     pub label: &'static str,
     pub kind: Kind,
 }
@@ -76,80 +87,80 @@ pub static CONTROLS: &[Control] = &[
     choice(
         "mode",
         0xDC,
-        "色彩模式",
+        "Color Mode",
         &[
-            option("coding", 0x0227, "編碼"),
-            option("epaper", 0x0427, "電子紙"),
+            option("coding", 0x0227, "Coding"),
+            option("epaper", 0x0427, "ePaper"),
             option("mbook", 0x0F, "M-book"),
             option("p3", 0x22, "Display P3"),
             option("srgb", 0x0A, "sRGB"),
-            option("cinema", 0x32, "電影"),
-            option("game", 0x28, "遊戲"),
+            option("cinema", 0x32, "Cinema"),
+            option("game", 0x28, "Game"),
             option("hdr", HDR, "HDR"),
-            option("user", 0x12, "使用者"),
+            option("user", 0x12, "User"),
         ],
     ),
-    range("brightness", 0x10, "亮度", 100),
-    range("contrast", 0x12, "對比", 100),
-    range("sharpness", 0x87, "銳利度", 10),
-    range("lowblue", 0x19, "低藍光", 5),
+    range("brightness", 0x10, "Brightness", 100),
+    range("contrast", 0x12, "Contrast", 100),
+    range("sharpness", 0x87, "Sharpness", 10),
+    range("lowblue", 0x19, "Low Blue Light", 5),
     choice(
         "bi",
         0x81,
-        "智慧調光",
+        "Brightness Intelligence",
         &[
-            option("off", 0, "關閉"),
-            option("color", 1, "亮度＋色溫"),
-            option("brightness", 2, "僅亮度"),
+            option("off", 0, "Off"),
+            option("color", 1, "Brightness + Color Temperature"),
+            option("brightness", 2, "Brightness Only"),
         ],
     ),
     Control {
         name: "bi-sens",
         code: 0xE5,
-        label: "調光靈敏度",
+        label: "Dimming Sensitivity",
         kind: Kind::Range { min: 1, max: 5 },
     },
-    range("volume", 0x62, "音量", 50),
+    range("volume", 0x62, "Volume", 50),
     choice(
         "audio",
         0x94,
-        "音效模式",
+        "Audio Mode",
         &[
-            option("standard", 1, "標準"),
-            option("dialogue", 2, "對話"),
-            option("music", 3, "音樂"),
-            option("cinema", 4, "電影"),
-            option("game", 5, "遊戲"),
+            option("standard", 1, "Standard"),
+            option("dialogue", 2, "Dialogue"),
+            option("music", 3, "Music"),
+            option("cinema", 4, "Cinema"),
+            option("game", 5, "Game"),
         ],
     ),
-    switch("mute", 0x8D, "靜音", 1, 2),
+    switch("mute", 0x8D, "Mute", 1, 2),
     choice(
         "input",
         0x60,
-        "輸入源",
+        "Input Source",
         &[
             option("hdmi1", 0x11, "HDMI 1"),
             option("hdmi2", 0x12, "HDMI 2"),
             option("dp", 0x0F, "DisplayPort"),
-            option("usbc", 0x15, "USB-C (推測)"),
+            option("usbc", 0x15, "USB-C (unverified)"),
         ],
     ),
     choice(
         "scale",
         0x86,
-        "畫面縮放",
+        "Display Scaling",
         &[
-            option("full", 2, "填滿"),
-            option("aspect", 5, "維持比例"),
-            option("square", 1, "方形"),
+            option("full", 2, "Fill"),
+            option("aspect", 5, "Keep Aspect Ratio"),
+            option("square", 1, "Square"),
         ],
     ),
     choice(
         "gamut",
         0x5F,
-        "色域",
+        "Color Gamut",
         &[
-            option("native", 2, "原生"),
+            option("native", 2, "Native"),
             option("srgb", 0, "sRGB"),
             option("p3", 3, "DCI-P3"),
         ],
@@ -169,81 +180,84 @@ pub static CONTROLS: &[Control] = &[
     choice(
         "temp",
         0x14,
-        "色溫",
+        "Color Temperature",
         &[
             option("5000k", 0x04, "5000K"),
             option("6500k", 0x05, "6500K"),
             option("9300k", 0x08, "9300K"),
-            option("user", 0x0B, "使用者"),
+            option("user", 0x0B, "User"),
         ],
     ),
-    range("red", 0x16, "紅色增益", 100),
-    range("green", 0x18, "綠色增益", 100),
-    range("blue", 0x1A, "藍色增益", 100),
+    range("red", 0x16, "Red Gain", 100),
+    range("green", 0x18, "Green Gain", 100),
+    range("blue", 0x1A, "Blue Gain", 100),
     Control {
         name: "colorweak",
         code: 0xFD,
-        label: "色弱輔助",
+        label: "Color Weakness Aid",
         kind: Kind::ColorWeak,
     },
-    range("hue-red", 0x9B, "紅色相", 100),
-    range("hue-yellow", 0x9C, "黃色相", 100),
-    range("hue-green", 0x9D, "綠色相", 100),
-    range("hue-cyan", 0x9E, "青色相", 100),
-    range("hue-blue", 0x9F, "藍色相", 100),
-    range("hue-magenta", 0xA0, "洋紅色相", 100),
-    range("sat-red", 0x59, "紅飽和度", 100),
-    range("sat-yellow", 0x5A, "黃飽和度", 100),
-    range("sat-green", 0x5B, "綠飽和度", 100),
-    range("sat-cyan", 0x5C, "青飽和度", 100),
-    range("sat-blue", 0x5D, "藍飽和度", 100),
-    range("sat-magenta", 0x5E, "洋紅飽和度", 100),
+    range("hue-red", 0x9B, "Red Hue", 100),
+    range("hue-yellow", 0x9C, "Yellow Hue", 100),
+    range("hue-green", 0x9D, "Green Hue", 100),
+    range("hue-cyan", 0x9E, "Cyan Hue", 100),
+    range("hue-blue", 0x9F, "Blue Hue", 100),
+    range("hue-magenta", 0xA0, "Magenta Hue", 100),
+    range("sat-red", 0x59, "Red Saturation", 100),
+    range("sat-yellow", 0x5A, "Yellow Saturation", 100),
+    range("sat-green", 0x5B, "Green Saturation", 100),
+    range("sat-cyan", 0x5C, "Cyan Saturation", 100),
+    range("sat-blue", 0x5D, "Blue Saturation", 100),
+    range("sat-magenta", 0x5E, "Magenta Saturation", 100),
     // 以下是 OSD 選單裡的設定
     choice(
         "ama",
         0xF0,
-        "AMA 反應速度",
+        "AMA Response Time",
         &[
-            option("off", 0, "關閉"),
-            option("high", 1, "高"),
-            option("premium", 2, "最高"),
+            option("off", 0, "Off"),
+            option("high", 1, "High"),
+            option("premium", 2, "Premium"),
         ],
     ),
     choice(
         "rgb-range",
         0xEE,
-        "RGB 範圍",
+        "RGB Range",
         &[
-            option("auto", 2, "自動偵測"),
-            option("full", 0, "完整 0–255"),
-            option("limited", 1, "有限 16–235"),
+            option("auto", 2, "Auto Detect"),
+            option("full", 0, "Full 0–255"),
+            option("limited", 1, "Limited 16–235"),
         ],
     ),
-    switch("backlight", 0x13, "背光控制 (HDR)", 1, 0),
-    switch("input-auto", 0xF6, "自動切換輸入源", 1, 0),
+    switch("backlight", 0x13, "Backlight Control (HDR)", 1, 0),
+    switch("input-auto", 0xF6, "Auto Input Switching", 1, 0),
     choice(
         "input-scan",
         0xBE,
-        "輸入源掃描時間",
-        &[option("short", 0, "短"), option("standard", 1, "標準")],
+        "Input Scan Time",
+        &[
+            option("short", 0, "Short"),
+            option("standard", 1, "Standard"),
+        ],
     ),
     choice(
         "usbc-config",
         0x69,
-        "USB-C 設定",
+        "USB-C Configuration",
         &[
             option("usb3", 1, "USB 3.2 (4K 30 Hz)"),
             option("usb2", 0, "USB 2.0 (4K 60 Hz)"),
         ],
     ),
-    switch("usbc-awake", 0x6A, "USB-C 保持喚醒", 1, 0),
-    switch("charging", 0x68, "關機時持續充電", 1, 0),
-    switch("led", 0x67, "電源指示燈", 1, 0),
-    switch("res-notice", 0xEF, "解析度提示", 1, 0),
+    switch("usbc-awake", 0x6A, "Keep USB-C Awake", 1, 0),
+    switch("charging", 0x68, "Charge While Off", 1, 0),
+    switch("led", 0x67, "Power LED", 1, 0),
+    switch("res-notice", 0xEF, "Resolution Notice", 1, 0),
     choice(
         "language",
         0xCC,
-        "OSD 語言",
+        "OSD Language",
         &[
             option("zh-tw", 0x01, "繁體中文"),
             option("en", 0x02, "English"),
@@ -299,10 +313,15 @@ pub fn modes() -> &'static [Choice] {
     reason = "名稱都是程式內的常數，寫錯會在第一次執行時就發現"
 )]
 pub fn get(name: &str) -> &'static Control {
-    find(name).unwrap_or_else(|| panic!("未定義的項目 {name}"))
+    find(name).unwrap_or_else(|| panic!("undefined control {name}"))
 }
 
 impl Control {
+    /// 目前語系的名稱。
+    pub fn display_label(&self) -> &'static str {
+        tr(self.label)
+    }
+
     /// 滑桿的範圍；選項與開關沒有範圍。
     pub fn bounds(&self) -> (i32, i32) {
         match self.kind {
@@ -362,16 +381,24 @@ impl Control {
 
     /// 給人看的值。
     pub fn describe(&self, v: i32) -> String {
+        let unknown = || tf("Unknown 0x{value}", &[("value", &format!("{v:02x}"))]);
         match self.kind {
             Kind::Choice(list) => match list.iter().find(|c| c.value == v) {
-                Some(c) => format!("{} ({})", c.label, c.key),
-                None => format!("未知 0x{v:02x}"),
+                Some(c) => format!("{} ({})", c.display_label(), c.key),
+                None => unknown(),
             },
-            Kind::Switch { on, .. } if v == on => "開 (on)".into(),
-            Kind::Switch { off, .. } if v == off => "關 (off)".into(),
-            Kind::Switch { .. } => format!("未知 0x{v:02x}"),
-            Kind::ColorWeak if v == 0 => "關閉 (off)".into(),
-            Kind::ColorWeak => format!("{} {} / 10", if v < 0 { "紅" } else { "綠" }, v.abs()),
+            Kind::Switch { on, .. } if v == on => tr("On (on)").into(),
+            Kind::Switch { off, .. } if v == off => tr("Off (off)").into(),
+            Kind::Switch { .. } => unknown(),
+            Kind::ColorWeak if v == 0 => format!("{} (off)", tr("Off")),
+            Kind::ColorWeak => {
+                let template = if v < 0 {
+                    "Red {level} / 10"
+                } else {
+                    "Green {level} / 10"
+                };
+                tf(template, &[("level", &v.unsigned_abs().to_string())])
+            }
             Kind::Range { max, .. } => format!("{v} / {max}"),
         }
     }
@@ -381,20 +408,20 @@ impl Control {
         match self.kind {
             Kind::Choice(list) => match list.iter().find(|choice| choice.key == text) {
                 Some(choice) => Ok(choice.value),
-                None => bail!("可用的值：{}", keys(list)),
+                None => bail!(allowed(&keys(list))),
             },
             Kind::Switch { on, off } => match text {
                 "on" => Ok(on),
                 "off" => Ok(off),
-                _ => bail!("可用的值：on, off"),
+                _ => bail!(allowed("on, off")),
             },
-            Kind::ColorWeak => {
-                parse_color_weak(text).context("可用的值：off、red1–red10、green1–green10")
-            }
+            Kind::ColorWeak => parse_color_weak(text)
+                .with_context(|| allowed(tr("off, red1–red10, green1–green10"))),
             Kind::Range { min, max } => {
-                let number: i32 = text
-                    .parse()
-                    .with_context(|| format!("需要 {min}–{max} 的數字，或 +5 / -5"))?;
+                let number: i32 = text.parse().with_context(|| {
+                    let bounds = [("min", &*min.to_string()), ("max", &*max.to_string())];
+                    tf("Expected a number from {min} to {max}, or +5 / -5", &bounds)
+                })?;
                 if text.starts_with(['+', '-']) {
                     Ok(current()?.saturating_add(number).clamp(min, max))
                 } else {
@@ -403,6 +430,10 @@ impl Control {
             }
         }
     }
+}
+
+fn allowed(values: &str) -> String {
+    tf("Allowed values: {values}", &[("values", values)])
 }
 
 /// 以逗號列出選項的英文代號。

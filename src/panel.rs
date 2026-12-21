@@ -10,6 +10,7 @@ use anyhow::{Result, bail};
 use gtk::glib;
 
 use crate::controls::{self, Control, QUICK_KEYS};
+use crate::i18n::tr;
 use crate::monitor::{Monitor, Values};
 use crate::windows::Windows;
 use crate::worker::{self, Event, Job, Queue};
@@ -42,7 +43,7 @@ impl Panel {
         let panel = Rc::new(Self {
             window: gtk::ApplicationWindow::builder()
                 .application(app)
-                .title("MA270U 面板")
+                .title(tr("MA270U Panel"))
                 .decorated(false)
                 .resizable(false)
                 .child(&content)
@@ -75,7 +76,7 @@ impl Panel {
 
     fn fill(self: &Rc<Self>, content: &gtk::Box) {
         content.append(&self.grid());
-        content.append(&heading("色彩模式"));
+        content.append(&heading(tr("Color Mode")));
         content.append(&button_grid(self.modes.iter().map(|(_, button)| button)));
         self.add_profiles(content);
         if config::is_daemon_running() {
@@ -92,7 +93,7 @@ impl Panel {
             .build();
         for (row, (control, scale)) in (0..).zip(&self.sliders) {
             let label = gtk::Label::builder()
-                .label(control.label)
+                .label(control.display_label())
                 .xalign(0.0)
                 .build();
             grid.attach(&label, 0, row, 1, 1);
@@ -112,7 +113,7 @@ impl Panel {
 
     fn settings_button(self: &Rc<Self>) -> gtk::Button {
         let button = gtk::Button::builder()
-            .label("更多設定")
+            .label(tr("More settings"))
             .has_frame(false)
             .build();
         let panel = Rc::downgrade(self);
@@ -143,7 +144,7 @@ impl Panel {
             .max_content_height(140)
             .child(&button_grid(&buttons))
             .build();
-        content.append(&heading("情境"));
+        content.append(&heading(tr("Profiles")));
         content.append(&scroll);
     }
 
@@ -168,7 +169,7 @@ impl Panel {
 
     fn pause_row(self: &Rc<Self>) -> gtk::Box {
         let label = gtk::Label::builder()
-            .label("暫停自動切換")
+            .label(tr("Pause auto-switching"))
             .xalign(0.0)
             .hexpand(true)
             .build();
@@ -348,7 +349,7 @@ fn mode_buttons() -> Vec<(i32, gtk::ToggleButton)> {
     let mut buttons: Vec<(i32, gtk::ToggleButton)> = Vec::new();
     for mode in controls::modes() {
         let button = gtk::ToggleButton::builder()
-            .label(mode.label)
+            .label(mode.display_label())
             .sensitive(false)
             .build();
         button.set_group(buttons.first().map(|(_, first)| first));
@@ -390,7 +391,7 @@ pub fn run() -> Result<()> {
         });
     });
     if app.run_with_args::<&str>(&[]) != glib::ExitCode::SUCCESS {
-        bail!("無法開啟小面板");
+        bail!(tr("Cannot open the panel"));
     }
     Ok(())
 }

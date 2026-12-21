@@ -14,6 +14,7 @@ use gtk::glib;
 
 use crate::automation::{Rules, format_time, parse_time};
 use crate::controls::{self, Choice, Control, Kind};
+use crate::i18n::tr;
 use crate::monitor::{Monitor, Values};
 use crate::windows::Windows;
 use crate::worker::{self, Event, Job, Queue};
@@ -52,7 +53,7 @@ impl Ui {
         let ui = Rc::new(Self {
             window: adw::ApplicationWindow::builder()
                 .application(app)
-                .title("MA270U 控制")
+                .title(tr("MA270U Control"))
                 .default_width(600)
                 .default_height(760)
                 .content(&frame(&queue, &spinner, &stack, &toasts))
@@ -75,11 +76,11 @@ impl Ui {
 
     fn add_pages(self: &Rc<Self>) {
         let pages = [
-            (self.basic_page(), "basic", "常用"),
-            (self.color_page(), "color", "進階色彩"),
-            (self.profile_page.clone(), "profile", "情境"),
-            (self.auto_page.clone(), "auto", "自動化"),
-            (self.system_page(), "system", "系統"),
+            (self.basic_page(), "basic", tr("Basic")),
+            (self.color_page(), "color", tr("Advanced Color")),
+            (self.profile_page.clone(), "profile", tr("Profiles")),
+            (self.auto_page.clone(), "auto", tr("Automation")),
+            (self.system_page(), "system", tr("System")),
         ];
         for (page, name, title) in pages {
             self.stack.add_titled(&page, Some(name), title);
@@ -149,18 +150,18 @@ impl Ui {
         let page = adw::PreferencesPage::new();
         self.group(
             &page,
-            "畫面",
+            tr("Picture"),
             "",
             &["mode", "brightness", "contrast", "sharpness", "lowblue"],
         );
         self.group(
             &page,
-            "智慧調光",
-            "依環境光自動調整；開啟時亮度可能會自動變動",
+            tr("Brightness Intelligence"),
+            tr("Adjusts to ambient light; brightness may change on its own while enabled"),
             &["bi", "bi-sens"],
         );
-        self.group(&page, "聲音", "", &["volume", "audio", "mute"]);
-        self.group(&page, "訊號", "", &["input", "scale"]);
+        self.group(&page, tr("Sound"), "", &["volume", "audio", "mute"]);
+        self.group(&page, tr("Signal"), "", &["input", "scale"]);
         page
     }
 
@@ -168,14 +169,14 @@ impl Ui {
         let page = adw::PreferencesPage::new();
         self.group(
             &page,
-            "色調",
-            "色域、Gamma 與預設色溫只在「使用者」模式下有效",
+            tr("Tone"),
+            tr("Color gamut, gamma and color temperature presets only work in \"User\" mode"),
             &["gamut", "gamma", "temp", "red", "green", "blue"],
         );
         self.group(
             &page,
-            "色弱輔助",
-            "往左加強紅色，往右加強綠色，0 為關閉",
+            tr("Color Weakness Aid"),
+            tr("Move left to enhance red, right to enhance green; 0 is off"),
             &["colorweak"],
         );
         let hue = [
@@ -186,7 +187,7 @@ impl Ui {
             "hue-blue",
             "hue-magenta",
         ];
-        self.group(&page, "六軸色相", "", &hue);
+        self.group(&page, tr("Six-Axis Hue"), "", &hue);
         let sat = [
             "sat-red",
             "sat-yellow",
@@ -195,7 +196,7 @@ impl Ui {
             "sat-blue",
             "sat-magenta",
         ];
-        self.group(&page, "六軸飽和度", "", &sat);
+        self.group(&page, tr("Six-Axis Saturation"), "", &sat);
         page
     }
 
@@ -203,18 +204,18 @@ impl Ui {
         let page = adw::PreferencesPage::new();
         self.group(
             &page,
-            "畫面",
-            "背光控制只在 HDR 模式下有作用",
+            tr("Picture"),
+            tr("Backlight control only works in HDR mode"),
             &["ama", "rgb-range", "backlight"],
         );
-        self.group(&page, "輸入源", "", &["input-auto", "input-scan"]);
+        self.group(&page, tr("Input Source"), "", &["input-auto", "input-scan"]);
         self.group(
             &page,
-            "USB-C 與充電",
+            tr("USB-C and Charging"),
             "",
             &["usbc-config", "usbc-awake", "charging"],
         );
-        self.group(&page, "其他", "", &["led", "res-notice", "language"]);
+        self.group(&page, tr("Other"), "", &["led", "res-notice", "language"]);
         page
     }
 
@@ -241,7 +242,7 @@ impl Ui {
             .title(glib::markup_escape_text(title))
             .subtitle(glib::markup_escape_text(subtitle))
             .build();
-        let action = button("刪除");
+        let action = button(tr("Delete"));
         action.add_css_class("flat");
         let ui = Rc::downgrade(self);
         action.connect_clicked(move |_| {
@@ -255,11 +256,11 @@ impl Ui {
 
     fn daemon_group(self: &Rc<Self>) -> adw::PreferencesGroup {
         let group = adw::PreferencesGroup::builder()
-            .title("背景程式")
-            .description("自動切換需要背景程式執行；它會在系統匣顯示圖示，滾輪可調整亮度")
+            .title(tr("Background Service"))
+            .description(tr("Auto-switching needs the background service; scroll on its tray icon to adjust brightness"))
             .build();
         let running = adw::SwitchRow::builder()
-            .title("執行背景程式")
+            .title(tr("Run background service"))
             .active(config::is_daemon_running())
             .build();
         let ui = Rc::downgrade(self);
@@ -269,7 +270,7 @@ impl Ui {
             }
         });
         let autostart = adw::SwitchRow::builder()
-            .title("登入時自動啟動")
+            .title(tr("Start at login"))
             .active(config::is_autostart_enabled())
             .build();
         let ui = Rc::downgrade(self);
@@ -304,9 +305,9 @@ impl Ui {
                 && let Some(ui) = ui.upgrade()
             {
                 ui.toast(if is_wanted {
-                    "背景程式無法啟動"
+                    tr("The background service failed to start")
                 } else {
-                    "背景程式沒有結束"
+                    tr("The background service did not stop")
                 });
             }
             row.set_active(is_running);
@@ -315,8 +316,10 @@ impl Ui {
 
     fn schedule_group(self: &Rc<Self>, rules: &Rules) -> adw::PreferencesGroup {
         let group = adw::PreferencesGroup::builder()
-            .title("定時切換情境")
-            .description("時間到時套用一次，之後仍可手動調整")
+            .title(tr("Scheduled Profile Switching"))
+            .description(tr(
+                "Applied once at the set time; you can still adjust manually afterwards",
+            ))
             .build();
         for slot in &rules.schedule {
             let minute = slot.minute;
@@ -331,9 +334,9 @@ impl Ui {
     }
 
     fn new_slot_row(self: &Rc<Self>, names: Vec<String>) -> adw::ActionRow {
-        let row = adw::ActionRow::builder().title("新增").build();
+        let row = adw::ActionRow::builder().title(tr("Add")).build();
         if names.is_empty() {
-            row.set_subtitle("請先在「情境」分頁儲存情境");
+            row.set_subtitle(tr("Save a profile on the \"Profiles\" page first"));
             return row;
         }
         let time = gtk::Entry::builder()
@@ -351,7 +354,7 @@ impl Ui {
             };
             match parse_time(entry.text().trim()) {
                 Some(minute) => ui.edit_rules(|rules| rules.set_slot(minute, name)),
-                None => ui.toast("時間格式是 22:00"),
+                None => ui.toast(tr("Time format is 22:00")),
             }
         });
         row
@@ -359,8 +362,10 @@ impl Ui {
 
     fn app_group(self: &Rc<Self>, rules: &Rules) -> adw::PreferencesGroup {
         let group = adw::PreferencesGroup::builder()
-            .title("依使用中的程式切換色彩模式")
-            .description("離開該程式後會切回原本的模式；清單只列出開啟中的程式")
+            .title(tr("Color Mode by Active App"))
+            .description(tr(
+                "Switches back when you leave the app; only open apps are listed",
+            ))
             .build();
         let mode = controls::get("mode");
         for app in &rules.apps {
@@ -375,16 +380,16 @@ impl Ui {
     }
 
     fn new_app_row(self: &Rc<Self>) -> adw::ActionRow {
-        let row = adw::ActionRow::builder().title("新增").build();
+        let row = adw::ActionRow::builder().title(tr("Add")).build();
         let Ok(windows) = Windows::connect() else {
-            row.set_subtitle("只有在 X11 桌面才能偵測使用中的程式");
+            row.set_subtitle(tr("App detection only works on X11 desktops"));
             return row;
         };
         let mut classes = windows.open_classes();
         classes.retain(|class| class != APP_ID);
         let app = drop_down(&classes.iter().map(String::as_str).collect::<Vec<_>>());
         let modes = controls::modes();
-        let menu = drop_down(&modes.iter().map(|mode| mode.label).collect::<Vec<_>>());
+        let menu = drop_down(&modes.iter().map(Choice::display_label).collect::<Vec<_>>());
         let ui = Rc::downgrade(self);
         let picked = app.clone();
         add_suffixes(&row, &app, menu, move |index| {
@@ -433,7 +438,9 @@ impl Ui {
         on: i32,
         off: i32,
     ) -> (gtk::Widget, Widget) {
-        let row = adw::SwitchRow::builder().title(control.label).build();
+        let row = adw::SwitchRow::builder()
+            .title(control.display_label())
+            .build();
         let ui = Rc::downgrade(self);
         row.connect_active_notify(move |row| {
             if let Some(ui) = ui.upgrade() {
@@ -450,10 +457,10 @@ impl Ui {
     ) -> (gtk::Widget, Widget) {
         // ComboRow 一定會選一項，所以第一項保留給「未知」
         let labels: Vec<_> = iter::once("—")
-            .chain(list.iter().map(|choice| choice.label))
+            .chain(list.iter().map(Choice::display_label))
             .collect();
         let row = adw::ComboRow::builder()
-            .title(control.label)
+            .title(control.display_label())
             .model(&gtk::StringList::new(&labels))
             .build();
         let ui = Rc::downgrade(self);
@@ -486,7 +493,9 @@ impl Ui {
                 ui.changed(control, scale.value().round() as i32);
             }
         });
-        let row = adw::ActionRow::builder().title(control.label).build();
+        let row = adw::ActionRow::builder()
+            .title(control.display_label())
+            .build();
         row.add_suffix(&scale);
         (row.upcast(), Widget::Scale(scale))
     }
@@ -494,10 +503,12 @@ impl Ui {
     /// 切到沒有訊號的輸入源會看不到畫面，先確認。
     fn confirm_input(self: &Rc<Self>, c: &'static Control, value: i32) {
         let dialog = adw::AlertDialog::new(
-            Some("切換輸入源？"),
-            Some("切換後若該輸入源沒有訊號，需要用螢幕上的按鍵切回來。"),
+            Some(tr("Switch input source?")),
+            Some(tr(
+                "If the new input has no signal, you must switch back with the buttons on the monitor.",
+            )),
         );
-        dialog.add_responses(&[("cancel", "取消"), ("ok", "切換")]);
+        dialog.add_responses(&[("cancel", tr("Cancel")), ("ok", tr("Switch"))]);
         dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
         dialog.set_close_response("cancel");
         let ui = Rc::downgrade(self);
@@ -549,8 +560,8 @@ impl Ui {
             self.profile_page.remove(&old);
         }
         let group = adw::PreferencesGroup::builder()
-            .title("情境")
-            .description("儲存色彩模式、智慧調光、亮度、對比、銳利度與低藍光，一鍵套用")
+            .title(tr("Profiles"))
+            .description(tr("Save color mode, brightness intelligence, brightness, contrast, sharpness and low blue light, then apply in one click"))
             .build();
         group.add(&self.save_row());
         match profiles::load() {
@@ -569,7 +580,7 @@ impl Ui {
 
     fn save_row(&self) -> adw::EntryRow {
         let row = adw::EntryRow::builder()
-            .title("把目前設定存成…")
+            .title(tr("Save current settings as…"))
             .show_apply_button(true)
             .build();
         let queue = self.queue.clone();
@@ -587,10 +598,10 @@ impl Ui {
             .title(glib::markup_escape_text(&name))
             .subtitle(glib::markup_escape_text(&profiles::summary(&values)))
             .build();
-        let apply = button("套用");
+        let apply = button(tr("Apply"));
         let queue = self.queue.clone();
         apply.connect_clicked(move |_| queue.submit(Job::Apply(values.clone())));
-        let remove = button("刪除");
+        let remove = button(tr("Delete"));
         remove.add_css_class("flat");
         let ui = Rc::downgrade(self);
         remove.connect_clicked(move |_| {
@@ -622,7 +633,7 @@ fn frame(
 ) -> adw::ToolbarView {
     let reload = gtk::Button::builder()
         .icon_name("view-refresh-symbolic")
-        .tooltip_text("重新讀取螢幕設定")
+        .tooltip_text(tr("Reload monitor settings"))
         .build();
     let queue = queue.clone();
     reload.connect_clicked(move |_| queue.submit(Job::Read));
@@ -654,7 +665,7 @@ fn add_suffixes(
     menu: gtk::DropDown,
     add: impl Fn(usize) + 'static,
 ) {
-    let action = button("新增");
+    let action = button(tr("Add"));
     row.add_suffix(first);
     row.add_suffix(&menu);
     row.add_suffix(&action);

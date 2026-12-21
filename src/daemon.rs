@@ -13,6 +13,7 @@ use ksni::{MenuItem, Orientation, ToolTip};
 
 use crate::automation::{AppSwitcher, Rules, Slot, Switch};
 use crate::controls;
+use crate::i18n::{tf, tr};
 use crate::monitor::Monitor;
 use crate::windows::Windows;
 use crate::{config, profiles};
@@ -55,7 +56,7 @@ impl Icon {
 
     fn pause_item(&self) -> MenuItem<Self> {
         CheckmarkItem {
-            label: "暫停自動切換".into(),
+            label: tr("Pause auto-switching").into(),
             checked: self.is_paused,
             activate: Box::new(|icon: &mut Self| {
                 icon.is_paused = !icon.is_paused;
@@ -93,7 +94,7 @@ impl ksni::Tray for Icon {
         "local.ma270u.Tray".into()
     }
     fn title(&self) -> String {
-        "MA270U 控制".into()
+        tr("MA270U Control").into()
     }
     fn icon_name(&self) -> String {
         "video-display".into()
@@ -101,8 +102,11 @@ impl ksni::Tray for Icon {
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
             title: match self.brightness {
-                Some(v) => format!("MA270U 亮度 {v} (點一下開啟面板，滾輪調整亮度)"),
-                None => "MA270U：未連線".into(),
+                Some(v) => tf(
+                    "MA270U brightness {value} (click to open the panel, scroll to adjust)",
+                    &[("value", &v.to_string())],
+                ),
+                None => tr("MA270U: not connected").into(),
             },
             ..Default::default()
         }
@@ -121,26 +125,26 @@ impl ksni::Tray for Icon {
         let profiles =
             profiles.map(|name| item(name.clone(), move || Command::Profile(name.clone())));
         let modes = controls::modes().iter();
-        let modes = modes.map(|mode| item(mode.label, || Command::Mode(mode.value)));
+        let modes = modes.map(|mode| item(mode.display_label(), || Command::Mode(mode.value)));
         let levels = BRIGHTNESS_LEVELS.iter();
         let levels = levels.map(|level| item(level.to_string(), || Command::SetBrightness(*level)));
         vec![
-            item("開啟小面板", || Command::Panel),
-            submenu("亮度", levels.collect()),
+            item(tr("Open panel"), || Command::Panel),
+            submenu(tr("Brightness"), levels.collect()),
             MenuItem::Separator,
-            submenu("情境", profiles.collect()),
-            submenu("色彩模式", modes.collect()),
+            submenu(tr("Profiles"), profiles.collect()),
+            submenu(tr("Color Mode"), modes.collect()),
             self.pause_item(),
             MenuItem::Separator,
-            item("開啟控制視窗", || Command::Open),
-            item("結束", || Command::Quit),
+            item(tr("Open control window"), || Command::Open),
+            item(tr("Quit"), || Command::Quit),
         ]
     }
 }
 
 /// 以當地時間累計的分鐘數
 fn local_minutes() -> Result<i64> {
-    let now = glib::DateTime::now_local().context("無法取得時間")?;
+    let now = glib::DateTime::now_local().context(tr("Cannot get the current time"))?;
     Ok(now
         .to_unix()
         .saturating_add(now.utc_offset().as_seconds())
@@ -196,7 +200,10 @@ impl Screen {
     fn adjust_brightness(&mut self, delta: i32) -> Result<()> {
         let c = controls::get("brightness");
         self.with(|m| {
-            let now = m.read(c)?.context("目前模式不支援亮度")?;
+            let now = m.read(c)?.with_context(|| {
+                let args = [("label", c.display_label())];
+                tf("{label} is not supported in the current mode", &args)
+            })?;
             m.write(c, now.saturating_add(delta).clamp(0, 100))
         })
     }
@@ -204,7 +211,10 @@ impl Screen {
 
 impl Display for Screen {
     fn mode(&mut self) -> Result<i32> {
-        self.with(|m| m.read(controls::get("mode"))?.context("讀不到色彩模式"))
+        self.with(|m| {
+            m.read(controls::get("mode"))?
+                .context(tr("Cannot read the color mode"))
+        })
     }
     fn set_mode(&mut self, mode: i32) -> Result<()> {
         self.with(|m| m.write(controls::get("mode"), mode))
@@ -338,13 +348,16 @@ impl Daemon {
         let tray = icon
             .assume_sni_available(true)
             .spawn()
-            .context("無法建立系統匣圖示")?;
+            .context(tr("Cannot create the tray icon"))?;
         let rules = Rules::load().unwrap_or_else(|e| warn_default(&e));
         Ok(Self {
             tx,
             tray,
             windows: Windows::connect()
-                .inspect_err(|e| eprintln!("{e:#}，不會依程式切換模式"))
+                .inspect_err(|e| {
+                    let args = [("error", &*format!("{e:#}"))];
+                    eprintln!("{}", tf("{error}; color mode will not follow apps", &args));
+                })
                 .ok(),
             screen,
             engine: Engine::start(rules, local_minutes()?),
@@ -445,7 +458,7 @@ impl Daemon {
             return Ok(());
         };
         // 點選桌面或本工具的視窗時維持原狀，否則調整亮度會被當成離開程式
-        let focused = windows.focused().context("X11 連線中斷")?;
+        let focused = windows.focused().context(tr("X11 connection lost"))?;
         if let Some(classes) = focused.filter(|classes| !is_own_window(classes)) {
             self.wanted = self.engine.rules.mode_for(&classes);
         }
@@ -509,7 +522,9 @@ pub fn run() -> Result<()> {
                 next_tick = Instant::now() + TICK;
                 daemon.tick()?;
             }
-            Err(RecvTimeoutError::Disconnected) => return Err(anyhow!("系統匣圖示已停止")),
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(anyhow!(tr("The tray icon has stopped")));
+            }
         }
     }
 }

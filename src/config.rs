@@ -11,12 +11,19 @@ use anyhow::{Context, Result, bail};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
+use crate::i18n::{tf, tr};
+
 fn config_home() -> Result<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(|| env::home_dir().map(|home| home.join(".config")))
-        .context("找不到家目錄")
+        .context(tr("Home directory not found"))
+}
+
+/// 代入 `{path}` 的訊息。
+fn path_message(msgid: &'static str, path: &Path) -> String {
+    tf(msgid, &[("path", &path.display().to_string())])
 }
 
 /// 設定檔的完整路徑。
@@ -29,10 +36,10 @@ pub fn read_json(path: &Path) -> Result<Option<Value>> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e).with_context(|| format!("無法讀取 {}", path.display())),
+        Err(e) => return Err(e).with_context(|| path_message("Cannot read {path}", path)),
     };
-    let value =
-        serde_json::from_str(&text).with_context(|| format!("{} 格式錯誤", path.display()))?;
+    let value = serde_json::from_str(&text)
+        .with_context(|| path_message("{path}: invalid format", path))?;
     Ok(Some(value))
 }
 
@@ -48,7 +55,7 @@ fn replace(path: &Path, text: &str) -> io::Result<()> {
 
 /// 覆寫 JSON 檔，必要時建立目錄。
 pub fn write_json(path: &Path, value: &Value) -> Result<()> {
-    replace(path, &format!("{value:#}\n")).with_context(|| format!("無法儲存 {}", path.display()))
+    replace(path, &format!("{value:#}\n")).with_context(|| path_message("Cannot save {path}", path))
 }
 
 /// 更新程式後，舊行程的執行檔連結會帶有 " (deleted)"。
@@ -65,7 +72,7 @@ fn strip_deleted(exe: PathBuf) -> PathBuf {
 fn current_exe() -> Result<PathBuf> {
     env::current_exe()
         .map(strip_deleted)
-        .context("找不到程式路徑")
+        .context(tr("Cannot find the program path"))
 }
 
 /// 啟動自己的另一個行程，不受目前視窗關閉影響；它結束時呼叫 `on_exit`。
@@ -76,11 +83,18 @@ pub fn launch(args: &[&str], on_exit: impl FnOnce() + Send + 'static) -> Result<
         .stdout(Stdio::null())
         .process_group(0)
         .spawn()
-        .context("無法啟動程式")?;
+        .context(tr("Cannot start the program"))?;
     // 一定要等待子行程，否則會留下殭屍行程
     thread::spawn(move || {
         if let Err(e) = child.wait() {
-            eprintln!("無法等待子行程：{e}");
+            let error = e.to_string();
+            eprintln!(
+                "{}",
+                tf(
+                    "Cannot wait for child process: {error}",
+                    &[("error", &error)]
+                )
+            );
         }
         on_exit();
     });
@@ -120,11 +134,11 @@ pub fn is_paused() -> bool {
 
 /// 暫停或繼續自動切換。
 pub fn set_paused(is_paused: bool) -> Result<()> {
-    set_marker(&pause_path(), is_paused).context("無法變更暫停狀態")
+    set_marker(&pause_path(), is_paused).context(tr("Cannot change the pause state"))
 }
 
 fn acquire_lock(path: &Path) -> Result<File> {
-    let failed = || format!("無法使用 {}", path.display());
+    let failed = || path_message("Cannot use {path}", path);
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -134,7 +148,7 @@ fn acquire_lock(path: &Path) -> Result<File> {
         .with_context(failed)?;
     match file.try_lock() {
         Ok(()) => {}
-        Err(TryLockError::WouldBlock) => bail!("背景程式已經在執行"),
+        Err(TryLockError::WouldBlock) => bail!(tr("The background service is already running")),
         Err(TryLockError::Error(e)) => return Err(e).with_context(failed),
     }
     file.set_len(0).with_context(failed)?;
@@ -155,7 +169,9 @@ fn lock_owner(path: &Path) -> Option<Pid> {
 
 fn stop_owner(path: &Path) -> Result<()> {
     match lock_owner(path) {
-        Some(pid) => kill_process(pid, Signal::TERM).context("無法結束背景程式"),
+        Some(pid) => {
+            kill_process(pid, Signal::TERM).context(tr("Cannot stop the background service"))
+        }
         None => Ok(()),
     }
 }
@@ -181,17 +197,19 @@ fn autostart_path() -> Result<PathBuf> {
 
 fn write_autostart(path: &Path, exe: &Path) -> Result<()> {
     let text = format!(
-        "[Desktop Entry]\nType=Application\nName=MA270U 背景程式\n\
-         Comment=系統匣圖示與自動切換\nExec=\"{}\" tray\nIcon=video-display\n",
+        "[Desktop Entry]\nType=Application\nName={}\n\
+         Comment={}\nExec=\"{}\" tray\nIcon=video-display\n",
+        tr("MA270U background service"),
+        tr("Tray icon and auto-switching"),
         exe.display()
     );
-    replace(path, &text).with_context(|| format!("無法儲存 {}", path.display()))
+    replace(path, &text).with_context(|| path_message("Cannot save {path}", path))
 }
 
 fn remove_autostart(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            Err(e).with_context(|| format!("無法移除 {}", path.display()))
+            Err(e).with_context(|| path_message("Cannot remove {path}", path))
         }
         _ => Ok(()),
     }

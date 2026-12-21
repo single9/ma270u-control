@@ -10,6 +10,8 @@ use anyhow::{Context, Result, bail};
 use i2cdev::core::{I2CMessage, I2CTransfer};
 use i2cdev::linux::{LinuxI2CBus, LinuxI2CMessage};
 
+use crate::i18n::{tf, tr};
+
 const DDC_ADDR: u16 = 0x37;
 const EDID_ADDR: u16 = 0x50;
 const EDID_HEADER: [u8; 8] = [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0];
@@ -125,7 +127,7 @@ impl Bus {
     /// 讀取一個 VCP 碼，雜訊會自動重試。
     pub fn get(&mut self, code: u8) -> io::Result<Reply> {
         self.locked(|bus| {
-            let mut last = io::Error::other("螢幕沒有正確回應");
+            let mut last = io::Error::other(tr("The monitor did not respond correctly"));
             for attempt in 0..RETRIES {
                 match bus.request(code, Duration::from_millis(40 + 15 * attempt)) {
                     Ok(Some(reply)) => return Ok(reply),
@@ -184,7 +186,7 @@ fn is_display_bus(sys: &Path) -> bool {
 /// 顯示卡的 I2C 裝置檔，依編號排序。
 fn display_buses() -> Result<Vec<PathBuf>> {
     let mut numbers: Vec<u32> = fs::read_dir("/sys/bus/i2c/devices")
-        .context("無法列出 I2C 裝置")?
+        .context(tr("Failed to list I2C devices"))?
         .flatten()
         .filter(|entry| is_display_bus(&entry.path()))
         .filter_map(|entry| {
@@ -222,12 +224,19 @@ pub fn find(model: &str) -> Result<Bus> {
         }
     }
     if is_denied {
-        bail!("沒有 I2C 裝置的讀寫權限，請安裝 data/60-ma270u-i2c.rules (見 README)");
+        bail!(tr(
+            "No read/write permission for the I2C device; install data/60-ma270u-i2c.rules (see README)"
+        ));
     }
     if is_missing {
-        bail!("找不到顯示卡的 /dev/i2c-*，請先載入 i2c-dev 核心模組");
+        bail!(tr(
+            "No graphics card /dev/i2c-* found; load the i2c-dev kernel module first"
+        ));
     }
-    bail!("找不到 {model}，請確認螢幕已接上並開啟 DDC/CI")
+    bail!(tf(
+        "{model} not found; check that the monitor is connected and DDC/CI is enabled",
+        &[("model", model)]
+    ))
 }
 
 #[cfg(test)]

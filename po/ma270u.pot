@@ -1,0 +1,527 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: ma270u\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Color mode does not support relative values"
+msgstr ""
+
+msgid "{key} must be an array"
+msgstr ""
+
+msgid "Missing {key}"
+msgstr ""
+
+msgid "{path}: invalid format"
+msgstr ""
+
+msgid "Time format is 22:00"
+msgstr ""
+
+msgid ""
+"BenQ MA270U control tool; run without arguments to open the GUI\n"
+"\n"
+"Usage:\n"
+"  ma270u get [control...]           read current settings\n"
+"  ma270u set CONTROL VALUE          e.g. set brightness 60, set volume +5, set mode coding\n"
+"  ma270u profile list\n"
+"  ma270u profile save|apply|delete NAME\n"
+"  ma270u tray                       background service: tray icon and auto-switching\n"
+"  ma270u panel                      open the small panel at the pointer; bindable to a shortcut\n"
+"  ma270u schedule [add 22:00 PROFILE | delete 22:00]\n"
+"  ma270u app [add APP MODE | delete APP]\n"
+"  ma270u windows                    list names of open apps, for use with app\n"
+"\n"
+"Controls:"
+msgstr ""
+
+msgid "off, red1–red10, green1–green10"
+msgstr ""
+
+msgid "No control named \"{name}\"; run ma270u --help to see the list"
+msgstr ""
+
+msgid "Unrecognized command"
+msgstr ""
+
+msgid "Not supported in the current mode"
+msgstr ""
+
+msgid "{key} {label}: {value}"
+msgstr ""
+
+msgid "{label} is not supported in the current mode"
+msgstr ""
+
+msgid "{name}: {value}"
+msgstr ""
+
+msgid "No schedule entry at {time}"
+msgstr ""
+
+msgid "No rule for \"{class}\""
+msgstr ""
+
+msgid "Home directory not found"
+msgstr ""
+
+msgid "Cannot read {path}"
+msgstr ""
+
+msgid "Cannot save {path}"
+msgstr ""
+
+msgid "Cannot find the program path"
+msgstr ""
+
+msgid "Cannot start the program"
+msgstr ""
+
+msgid "Cannot wait for child process: {error}"
+msgstr ""
+
+msgid "Cannot change the pause state"
+msgstr ""
+
+msgid "Cannot use {path}"
+msgstr ""
+
+msgid "The background service is already running"
+msgstr ""
+
+msgid "Cannot stop the background service"
+msgstr ""
+
+msgid "MA270U background service"
+msgstr ""
+
+msgid "Tray icon and auto-switching"
+msgstr ""
+
+msgid "Cannot remove {path}"
+msgstr ""
+
+msgid "Color Mode"
+msgstr ""
+
+msgid "Coding"
+msgstr ""
+
+msgid "ePaper"
+msgstr ""
+
+msgid "Cinema"
+msgstr ""
+
+msgid "Game"
+msgstr ""
+
+msgid "User"
+msgstr ""
+
+msgid "Brightness"
+msgstr ""
+
+msgid "Contrast"
+msgstr ""
+
+msgid "Sharpness"
+msgstr ""
+
+msgid "Low Blue Light"
+msgstr ""
+
+msgid "Brightness Intelligence"
+msgstr ""
+
+msgid "Off"
+msgstr ""
+
+msgid "Brightness + Color Temperature"
+msgstr ""
+
+msgid "Brightness Only"
+msgstr ""
+
+msgid "Dimming Sensitivity"
+msgstr ""
+
+msgid "Volume"
+msgstr ""
+
+msgid "Audio Mode"
+msgstr ""
+
+msgid "Standard"
+msgstr ""
+
+msgid "Dialogue"
+msgstr ""
+
+msgid "Music"
+msgstr ""
+
+msgid "Mute"
+msgstr ""
+
+msgid "Input Source"
+msgstr ""
+
+msgid "USB-C (unverified)"
+msgstr ""
+
+msgid "Display Scaling"
+msgstr ""
+
+msgid "Fill"
+msgstr ""
+
+msgid "Keep Aspect Ratio"
+msgstr ""
+
+msgid "Square"
+msgstr ""
+
+msgid "Color Gamut"
+msgstr ""
+
+msgid "Native"
+msgstr ""
+
+msgid "Color Temperature"
+msgstr ""
+
+msgid "Red Gain"
+msgstr ""
+
+msgid "Green Gain"
+msgstr ""
+
+msgid "Blue Gain"
+msgstr ""
+
+msgid "Color Weakness Aid"
+msgstr ""
+
+msgid "Red Hue"
+msgstr ""
+
+msgid "Yellow Hue"
+msgstr ""
+
+msgid "Green Hue"
+msgstr ""
+
+msgid "Cyan Hue"
+msgstr ""
+
+msgid "Blue Hue"
+msgstr ""
+
+msgid "Magenta Hue"
+msgstr ""
+
+msgid "Red Saturation"
+msgstr ""
+
+msgid "Yellow Saturation"
+msgstr ""
+
+msgid "Green Saturation"
+msgstr ""
+
+msgid "Cyan Saturation"
+msgstr ""
+
+msgid "Blue Saturation"
+msgstr ""
+
+msgid "Magenta Saturation"
+msgstr ""
+
+msgid "AMA Response Time"
+msgstr ""
+
+msgid "High"
+msgstr ""
+
+msgid "Premium"
+msgstr ""
+
+msgid "RGB Range"
+msgstr ""
+
+msgid "Auto Detect"
+msgstr ""
+
+msgid "Full 0–255"
+msgstr ""
+
+msgid "Limited 16–235"
+msgstr ""
+
+msgid "Backlight Control (HDR)"
+msgstr ""
+
+msgid "Auto Input Switching"
+msgstr ""
+
+msgid "Input Scan Time"
+msgstr ""
+
+msgid "Short"
+msgstr ""
+
+msgid "USB-C Configuration"
+msgstr ""
+
+msgid "Keep USB-C Awake"
+msgstr ""
+
+msgid "Charge While Off"
+msgstr ""
+
+msgid "Power LED"
+msgstr ""
+
+msgid "Resolution Notice"
+msgstr ""
+
+msgid "OSD Language"
+msgstr ""
+
+msgid "Unknown 0x{value}"
+msgstr ""
+
+msgid "On (on)"
+msgstr ""
+
+msgid "Off (off)"
+msgstr ""
+
+msgid "Red {level} / 10"
+msgstr ""
+
+msgid "Green {level} / 10"
+msgstr ""
+
+msgid "Expected a number from {min} to {max}, or +5 / -5"
+msgstr ""
+
+msgid "Allowed values: {values}"
+msgstr ""
+
+msgid "Pause auto-switching"
+msgstr ""
+
+msgid "MA270U Control"
+msgstr ""
+
+msgid "MA270U brightness {value} (click to open the panel, scroll to adjust)"
+msgstr ""
+
+msgid "MA270U: not connected"
+msgstr ""
+
+msgid "Open panel"
+msgstr ""
+
+msgid "Profiles"
+msgstr ""
+
+msgid "Open control window"
+msgstr ""
+
+msgid "Quit"
+msgstr ""
+
+msgid "Cannot get the current time"
+msgstr ""
+
+msgid "Cannot read the color mode"
+msgstr ""
+
+msgid "Cannot create the tray icon"
+msgstr ""
+
+msgid "{error}; color mode will not follow apps"
+msgstr ""
+
+msgid "X11 connection lost"
+msgstr ""
+
+msgid "The tray icon has stopped"
+msgstr ""
+
+msgid "The monitor did not respond correctly"
+msgstr ""
+
+msgid "Failed to list I2C devices"
+msgstr ""
+
+msgid "No read/write permission for the I2C device; install data/60-ma270u-i2c.rules (see README)"
+msgstr ""
+
+msgid "No graphics card /dev/i2c-* found; load the i2c-dev kernel module first"
+msgstr ""
+
+msgid "{model} not found; check that the monitor is connected and DDC/CI is enabled"
+msgstr ""
+
+msgid "Basic"
+msgstr ""
+
+msgid "Advanced Color"
+msgstr ""
+
+msgid "Automation"
+msgstr ""
+
+msgid "System"
+msgstr ""
+
+msgid "Picture"
+msgstr ""
+
+msgid "Adjusts to ambient light; brightness may change on its own while enabled"
+msgstr ""
+
+msgid "Sound"
+msgstr ""
+
+msgid "Signal"
+msgstr ""
+
+msgid "Tone"
+msgstr ""
+
+msgid "Color gamut, gamma and color temperature presets only work in \"User\" mode"
+msgstr ""
+
+msgid "Move left to enhance red, right to enhance green; 0 is off"
+msgstr ""
+
+msgid "Six-Axis Hue"
+msgstr ""
+
+msgid "Six-Axis Saturation"
+msgstr ""
+
+msgid "Backlight control only works in HDR mode"
+msgstr ""
+
+msgid "USB-C and Charging"
+msgstr ""
+
+msgid "Other"
+msgstr ""
+
+msgid "Delete"
+msgstr ""
+
+msgid "Background Service"
+msgstr ""
+
+msgid "Auto-switching needs the background service; scroll on its tray icon to adjust brightness"
+msgstr ""
+
+msgid "Run background service"
+msgstr ""
+
+msgid "Start at login"
+msgstr ""
+
+msgid "The background service failed to start"
+msgstr ""
+
+msgid "The background service did not stop"
+msgstr ""
+
+msgid "Scheduled Profile Switching"
+msgstr ""
+
+msgid "Applied once at the set time; you can still adjust manually afterwards"
+msgstr ""
+
+msgid "Add"
+msgstr ""
+
+msgid "Save a profile on the \"Profiles\" page first"
+msgstr ""
+
+msgid "Color Mode by Active App"
+msgstr ""
+
+msgid "Switches back when you leave the app; only open apps are listed"
+msgstr ""
+
+msgid "App detection only works on X11 desktops"
+msgstr ""
+
+msgid "Switch input source?"
+msgstr ""
+
+msgid "If the new input has no signal, you must switch back with the buttons on the monitor."
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Switch"
+msgstr ""
+
+msgid "Save color mode, brightness intelligence, brightness, contrast, sharpness and low blue light, then apply in one click"
+msgstr ""
+
+msgid "Save current settings as…"
+msgstr ""
+
+msgid "Apply"
+msgstr ""
+
+msgid "Reload monitor settings"
+msgstr ""
+
+msgid "Error: {error}"
+msgstr ""
+
+msgid "The monitor settings keep changing; try saving again later"
+msgstr ""
+
+msgid "Failed to read {label}"
+msgstr ""
+
+msgid "{label}: value {value} is not allowed"
+msgstr ""
+
+msgid "Failed to write {label}"
+msgstr ""
+
+msgid "The monitor did not accept {label}: {value} (an HDR signal is required)"
+msgstr ""
+
+msgid "The monitor did not accept {label}: {value}"
+msgstr ""
+
+msgid "MA270U Panel"
+msgstr ""
+
+msgid "More settings"
+msgstr ""
+
+msgid "Cannot open the panel"
+msgstr ""
+
+msgid "No profile named \"{name}\""
+msgstr ""
+
+msgid ", "
+msgstr ""
+
+msgid "Cannot connect to X11"
+msgstr ""
+
+msgid "Screen not found"
+msgstr ""

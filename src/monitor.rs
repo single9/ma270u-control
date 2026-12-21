@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::controls::{self, CONTROLS, Control, HDR, PROFILE_KEYS, QUICK_KEYS};
 use crate::ddc::{self, Bus, Reply, VcpBus};
+use crate::i18n::{tf, tr};
 
 /// 項目名稱對應的值。
 pub type Values = BTreeMap<String, i32>;
@@ -47,7 +48,9 @@ fn read_stable(mut read: impl FnMut() -> Result<Values>) -> Result<Values> {
         }
         last = again;
     }
-    bail!("螢幕的設定一直在變動，請稍後再儲存")
+    bail!(tr(
+        "The monitor settings keep changing; try saving again later"
+    ))
 }
 
 /// 已連線的 MA270U。
@@ -73,10 +76,12 @@ impl Monitor<Bus> {
 impl<B: VcpBus> Monitor<B> {
     /// 目前模式不支援的項目回傳 `None`。
     pub fn read(&mut self, control: &Control) -> Result<Option<i32>> {
-        let reply = self
-            .bus
-            .get(control.code)
-            .with_context(|| format!("讀取{}失敗", control.label))?;
+        let reply = self.bus.get(control.code).with_context(|| {
+            tf(
+                "Failed to read {label}",
+                &[("label", control.display_label())],
+            )
+        })?;
         Ok(match reply {
             Reply::Value(raw) => Some(control.decode(raw)),
             Reply::Unsupported => None,
@@ -112,15 +117,22 @@ impl<B: VcpBus> Monitor<B> {
     /// 寫入並讀回確認；螢幕沒有接受時回傳錯誤。
     pub fn write(&mut self, control: &Control, value: i32) -> Result<()> {
         let Some(raw) = control.encode(value) else {
-            bail!("{}：不允許的值 {value}", control.label);
+            let args = [
+                ("label", control.display_label()),
+                ("value", &value.to_string()),
+            ];
+            bail!(tf("{label}: value {value} is not allowed", &args));
         };
         if self.is_dry_run {
             println!("[dry-run] {:02x} = {raw}", control.code);
             return Ok(());
         }
-        self.bus
-            .set(control.code, raw)
-            .with_context(|| format!("{}寫入失敗", control.label))?;
+        self.bus.set(control.code, raw).with_context(|| {
+            tf(
+                "Failed to write {label}",
+                &[("label", control.display_label())],
+            )
+        })?;
         self.confirm(control, value)
     }
 
@@ -140,13 +152,16 @@ impl<B: VcpBus> Monitor<B> {
             }
         }
         last_read?;
-        let is_hdr = control.name == "mode" && value == HDR;
-        let hint = if is_hdr { "，需要 HDR 訊號" } else { "" };
-        bail!(
-            "螢幕沒有接受 {}：{}{hint}",
-            control.label,
-            control.describe(value)
-        )
+        let template = if control.name == "mode" && value == HDR {
+            "The monitor did not accept {label}: {value} (an HDR signal is required)"
+        } else {
+            "The monitor did not accept {label}: {value}"
+        };
+        let args = [
+            ("label", control.display_label()),
+            ("value", &control.describe(value)),
+        ];
+        bail!(tf(template, &args))
     }
 
     /// 套用情境。
@@ -241,14 +256,20 @@ mod tests {
         let mut monitor = scripted(&[Some(Reply::Unsupported)]);
         assert_eq!(monitor.read(brightness).unwrap(), None);
         let error = scripted(&[None]).read(brightness).unwrap_err();
-        assert_eq!(format!("{error:#}"), "讀取亮度失敗: 匯流排錯誤");
+        let context = tf(
+            "Failed to read {label}",
+            &[("label", brightness.display_label())],
+        );
+        assert_eq!(format!("{error:#}"), format!("{context}: 匯流排錯誤"));
     }
 
     #[test]
     fn write_rejects_out_of_range_value() {
         let mut monitor = scripted(&[]);
-        let result = monitor.write(controls::get("volume"), 60);
-        assert!(error_text(result).contains("不允許的值"));
+        let volume = controls::get("volume");
+        let args = [("label", volume.display_label()), ("value", "60")];
+        let expected = tf("{label}: value {value} is not allowed", &args);
+        assert_eq!(error_text(monitor.write(volume, 60)), expected);
         assert!(monitor.bus.writes.is_empty());
     }
 
@@ -271,15 +292,25 @@ mod tests {
 
     #[test]
     fn write_fails_when_screen_keeps_old_value() {
+        let brightness = controls::get("brightness");
         let mut monitor = scripted(&[Some(Reply::Value(10))]);
-        let error = error_text(monitor.write(controls::get("brightness"), 30));
-        assert!(error.contains("螢幕沒有接受"), "{error}");
-        assert!(!error.contains("HDR"), "{error}");
+        let error = error_text(monitor.write(brightness, 30));
+        let args = [("label", brightness.display_label()), ("value", "30 / 100")];
+        let expected = tf("The monitor did not accept {label}: {value}", &args);
+        assert_eq!(error, expected);
 
+        let mode = controls::get("mode");
         let mut monitor = scripted(&[Some(Reply::Value(0x0227))]);
-        let error = error_text(monitor.write(controls::get("mode"), HDR));
-        assert!(error.contains("螢幕沒有接受"), "{error}");
-        assert!(error.contains("需要 HDR 訊號"), "{error}");
+        let error = error_text(monitor.write(mode, HDR));
+        let args = [
+            ("label", mode.display_label()),
+            ("value", &mode.describe(HDR)),
+        ];
+        let expected = tf(
+            "The monitor did not accept {label}: {value} (an HDR signal is required)",
+            &args,
+        );
+        assert_eq!(error, expected);
     }
 
     #[test]

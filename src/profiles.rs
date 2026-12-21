@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value};
 
+use crate::i18n::{tf, tr};
 use crate::monitor::Values;
 use crate::{config, controls};
 
@@ -19,7 +20,10 @@ fn load_from(path: &Path) -> Result<Profiles> {
     let map = match config::read_json(path)? {
         None => return Ok(vec![]),
         Some(Value::Object(map)) => map,
-        Some(_) => bail!("{} 格式錯誤", path.display()),
+        Some(_) => bail!(tf(
+            "{path}: invalid format",
+            &[("path", &path.display().to_string())]
+        )),
     };
     Ok(map
         .into_iter()
@@ -77,7 +81,11 @@ pub fn find(name: &str) -> Result<Values> {
         .into_iter()
         .find(|(n, _)| n == name)
         .map(|(_, v)| v)
-        .with_context(|| format!("沒有名為「{name}」的情境"))
+        .with_context(|| missing(name))
+}
+
+fn missing(name: &str) -> String {
+    tf("No profile named \"{name}\"", &[("name", name)])
 }
 
 /// 刪除情境；不存在時回傳錯誤。
@@ -86,7 +94,7 @@ pub fn delete(name: &str) -> Result<()> {
     let before = all.len();
     all.retain(|(n, _)| n != name);
     if all.len() == before {
-        bail!("沒有名為「{name}」的情境");
+        bail!(missing(name));
     }
     save_to(&path()?, &all)
 }
@@ -96,9 +104,9 @@ pub fn summary(values: &Values) -> String {
     controls::PROFILE_KEYS
         .iter()
         .filter_map(|k| values.get(*k).map(|v| (controls::get(k), *v)))
-        .map(|(c, v)| format!("{} {}", c.label, c.describe(v)))
+        .map(|(c, v)| format!("{} {}", c.display_label(), c.describe(v)))
         .collect::<Vec<_>>()
-        .join("、")
+        .join(tr(", "))
 }
 
 #[cfg(test)]
