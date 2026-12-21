@@ -1,4 +1,4 @@
-//! ~/.config/ma270u 底下的檔案，以及背景程式的執行與自動啟動。
+//! `~/.config/ma270u` 底下的檔案，以及背景程式的執行與自動啟動。
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
@@ -24,7 +24,7 @@ pub fn path(file: &str) -> Result<PathBuf> {
     Ok(config_home()?.join("ma270u").join(file))
 }
 
-/// 檔案不存在時回傳 None；損毀時回傳錯誤，避免之後被空設定覆蓋。
+/// 檔案不存在時回傳 `None`；損毀時回傳錯誤，避免之後被空設定覆蓋。
 pub fn read_json(path: &Path) -> Result<Option<Value>> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,

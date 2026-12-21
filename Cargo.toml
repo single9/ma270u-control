@@ -2,7 +2,7 @@
 name = "ma270u"
 version = "0.2.0"
 edition = "2024"
-description = "BenQ MA270U 螢幕控制工具（DDC/CI）"
+description = "BenQ MA270U 螢幕控制工具 (DDC/CI)"
 
 [dependencies]
 adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }

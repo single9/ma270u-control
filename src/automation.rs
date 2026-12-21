@@ -1,4 +1,4 @@
-//! 自動化規則（~/.config/ma270u/automation.json）與切換邏輯；這裡不接觸螢幕。
+//! 自動化規則 (`~/.config/ma270u/automation.json`) 與切換邏輯；這裡不接觸螢幕。
 
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,7 @@ pub struct Slot {
 /// 使用某個程式時要切換的色彩模式。
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppRule {
-    /// 視窗的 WM_CLASS，不分大小寫
+    /// 視窗的 `WM_CLASS`，不分大小寫
     pub class: String,
     pub mode: i32,
 }

@@ -91,7 +91,7 @@ impl ksni::Tray for Icon {
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
             title: match self.brightness {
-                Some(v) => format!("MA270U 亮度 {v}（滾輪可調整）"),
+                Some(v) => format!("MA270U 亮度 {v} (滾輪可調整)"),
                 None => "MA270U：未連線".into(),
             },
             ..Default::default()
@@ -102,7 +102,7 @@ impl ksni::Tray for Icon {
     }
     fn scroll(&mut self, delta: i32, orientation: Orientation) {
         if orientation == Orientation::Vertical && delta != 0 {
-            // 各桌面的單位不同（1 或 120），只取方向；往上捲是負值
+            // 各桌面的單位不同 (1 或 120)，只取方向；往上捲是負值
             self.send(Command::Brightness(-5 * delta.signum()));
         }
     }
@@ -202,7 +202,7 @@ impl Display for Screen {
 #[derive(Default)]
 struct Engine {
     rules: Rules,
-    /// 已套用（或不必套用）的定時項目，與它開始的時刻
+    /// 已套用 (或不必套用) 的定時項目，與它開始的時刻
     current: Option<(i64, Slot)>,
     apps: AppSwitcher,
     /// 進入程式規則前的模式

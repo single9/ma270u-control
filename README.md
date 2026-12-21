@@ -2,7 +2,7 @@
 
 在 Linux 上調整 BenQ MA270U 的圖形介面與命令列工具。官方 Display Pilot 2 的 Linux 版不支援這台螢幕。
 
-程式直接透過 `/dev/i2c-*` 與螢幕溝通（DDC/CI），不需要 `ddcutil` 或 Python。
+程式直接透過 `/dev/i2c-*` 與螢幕溝通 (DDC/CI)，不需要 `ddcutil` 或 Python。
 
 ## 安裝
 
@@ -61,9 +61,9 @@ ma270u app add mpv cinema       # 使用 mpv 時切到電影模式，離開後�
 ## 已知限制
 
 - HDR 模式會被螢幕拒絕，推測需要 HDR 訊號。
-- 輸入源 `usbc`（`0x15`）是推測的，尚未驗證。
+- 輸入源 `usbc` (`0x15`) 是推測的，尚未驗證。
 - 智慧調光開啟時，螢幕可能自行改變亮度。
-- USB-C 設定（`usbc-config`）的寫入尚未實測；切換可能讓接在螢幕上的 USB 裝置短暫斷線。
+- USB-C 設定 (`usbc-config`) 的寫入尚未實測；切換可能讓接在螢幕上的 USB 裝置短暫斷線。
 - 切換畫面縮放後要等約 3 秒，螢幕在這段時間不接受其他設定。
 - MA270U 沒有 PBP 和 KVM，所以不提供。
 
@@ -72,13 +72,13 @@ ma270u app add mpv cinema       # 使用 mpv 時切到電影模式，離開後�
 | 檔案 | 用途 |
 |---|---|
 | `src/ddc.rs` | DDC/CI 封包與尋找螢幕 |
-| `src/controls.rs` | 所有項目、代碼與可用的值；新增項目從這裡開始 |
+| `src/controls.rs` | 所有項目、VCP 碼與可用的值；新增項目從這裡開始 |
 | `src/monitor.rs` | 讀寫螢幕，寫入後驗證 |
 | `src/profiles.rs` | 情境檔 |
 | `src/automation.rs` | 自動化規則與切換判斷 |
 | `src/daemon.rs` | 系統匣與背景程式 |
-| `src/windows.rs` | 偵測使用中的視窗（X11） |
+| `src/windows.rs` | 偵測使用中的視窗 (X11) |
 | `src/config.rs` | 設定檔、自動啟動與單一執行 |
 | `src/cli.rs`、`src/gui.rs` | 命令列與圖形介面 |
 
-測試：`cargo test`（不會碰到螢幕）。開發規範見 `AGENTS.md`。
+測試：`cargo test` (不會碰到螢幕)。開發規範見 `AGENTS.md`。

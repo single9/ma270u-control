@@ -52,7 +52,7 @@ fn read_stable(mut read: impl FnMut() -> Result<Values>) -> Result<Values> {
 /// 已連線的 MA270U。
 pub struct Monitor {
     bus: Bus,
-    /// 設定 MA270U_DRY_RUN 時只印出、不寫入螢幕
+    /// 設定 `MA270U_DRY_RUN` 時只印出、不寫入螢幕
     is_dry_run: bool,
 }
 
@@ -65,7 +65,7 @@ impl Monitor {
         })
     }
 
-    /// 目前模式不支援的項目回傳 None。
+    /// 目前模式不支援的項目回傳 `None`。
     pub fn read(&mut self, control: &Control) -> Result<Option<i32>> {
         let reply = self
             .bus

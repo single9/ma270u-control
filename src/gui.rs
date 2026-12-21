@@ -42,7 +42,7 @@ enum Event {
 
 #[derive(Default)]
 struct Tasks {
-    /// 同一項目只保留最後的值，拖動滑桿時不會塞住
+    /// 同一項目只保留最後的值，拖曳滑桿時不會塞住
     pending: Vec<(&'static str, i32)>,
     jobs: VecDeque<Job>,
 }

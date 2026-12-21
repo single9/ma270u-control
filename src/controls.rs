@@ -1,4 +1,4 @@
-//! 可調整項目與代碼對照。
+//! 可調整項目與 VCP 碼對照。
 //!
 //! 編碼與電子紙共用 0x27，靠高位元組區分，必須整個 16 位元一起寫入。
 
@@ -22,7 +22,7 @@ pub enum Kind {
         on: i32,
         off: i32,
     },
-    /// -10（紅）到 10（綠），0 為關閉
+    /// -10 (紅) 到 10 (綠)，0 為關閉
     ColorWeak,
 }
 
@@ -131,7 +131,7 @@ pub static CONTROLS: &[Control] = &[
             option("hdmi1", 0x11, "HDMI 1"),
             option("hdmi2", 0x12, "HDMI 2"),
             option("dp", 0x0F, "DisplayPort"),
-            option("usbc", 0x15, "USB-C（推測）"),
+            option("usbc", 0x15, "USB-C (推測)"),
         ],
     ),
     choice(
@@ -219,7 +219,7 @@ pub static CONTROLS: &[Control] = &[
             option("limited", 1, "有限 16–235"),
         ],
     ),
-    switch("backlight", 0x13, "背光控制（HDR）", 1, 0),
+    switch("backlight", 0x13, "背光控制 (HDR)", 1, 0),
     switch("input-auto", 0xF6, "自動切換輸入源", 1, 0),
     choice(
         "input-scan",
@@ -232,8 +232,8 @@ pub static CONTROLS: &[Control] = &[
         0x69,
         "USB-C 設定",
         &[
-            option("usb3", 1, "USB 3.2（4K 30 Hz）"),
-            option("usb2", 0, "USB 2.0（4K 60 Hz）"),
+            option("usb3", 1, "USB 3.2 (4K 30 Hz)"),
+            option("usb2", 0, "USB 2.0 (4K 60 Hz)"),
         ],
     ),
     switch("usbc-awake", 0x6A, "USB-C 保持喚醒", 1, 0),
@@ -333,7 +333,7 @@ impl Control {
         }
     }
 
-    /// 轉成要寫入螢幕的值；不在允許範圍內時回傳 None。
+    /// 轉成要寫入螢幕的值；不在允許範圍內時回傳 `None`。
     pub fn encode(&self, value: i32) -> Option<u16> {
         if !self.allows(value) {
             return None;

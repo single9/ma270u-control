@@ -1,4 +1,4 @@
-//! 情境檔：~/.config/ma270u/profiles.json，格式與 Python 版相同。
+//! 情境檔：`~/.config/ma270u/profiles.json`，格式與 Python 版相同。
 
 use std::path::{Path, PathBuf};
 

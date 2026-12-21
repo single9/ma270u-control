@@ -15,7 +15,7 @@ pub struct Windows {
 }
 
 impl Windows {
-    /// 連線到 DISPLAY 指定的 X11 伺服器。
+    /// 連線到 `DISPLAY` 指定的 X11 伺服器。
     pub fn connect() -> Result<Self> {
         Self::open().context("無法連線到 X11")
     }
@@ -48,7 +48,7 @@ impl Windows {
             .collect())
     }
 
-    /// WM_CLASS 的兩個部分（instance 與 class）；視窗剛關閉時回傳空清單。
+    /// `WM_CLASS` 的兩個部分 (instance 與 class)；視窗剛關閉時回傳空清單。
     fn classes(&self, w: Window) -> Result<Vec<String>, ReplyError> {
         let reply = self
             .conn
@@ -66,7 +66,7 @@ impl Windows {
         }
     }
 
-    /// 使用中視窗的類別；沒有使用中的視窗時回傳 None。
+    /// 使用中視窗的類別；沒有使用中的視窗時回傳 `None`。
     /// 錯誤代表與 X11 的連線已中斷，通常是登出。
     pub fn focused(&self) -> Result<Option<Vec<String>>, ReplyError> {
         let Some(&w) = self.list(self.active)?.first() else {

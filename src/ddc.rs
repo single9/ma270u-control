@@ -1,4 +1,4 @@
-//! 直接透過 /dev/i2c-* 收發 DDC/CI 封包，不依賴 ddcutil。
+//! 直接透過 `/dev/i2c-*` 收發 DDC/CI 封包，不需要 `ddcutil`。
 
 use std::fs::{self, File};
 use std::io;
@@ -34,7 +34,7 @@ fn packet<const N: usize>(payload: [u8; N]) -> Vec<u8> {
     packet
 }
 
-/// 解析讀取回應；雜訊、空回應或校驗錯誤都回傳 None，由呼叫端重試。
+/// 解析讀取回應；雜訊、空回應或檢查碼錯誤都回傳 `None`，由呼叫端重試。
 fn parse_reply(code: u8, reply: &[u8; 11]) -> Option<Reply> {
     let [0x6E, 0x88, 0x02, result, replied_code, _, _, _, hi, lo, sum] = *reply else {
         return None;
@@ -88,7 +88,7 @@ impl Bus {
         Ok(())
     }
 
-    /// 避免與其他 DDC 程式 (包含 ddcutil) 交錯收發。
+    /// 避免與其他 DDC 程式 (包含 `ddcutil`) 交錯收發。
     fn locked<T>(&mut self, action: impl FnOnce(&mut Self) -> io::Result<T>) -> io::Result<T> {
         self.lock.lock()?;
         let result = action(self);
@@ -104,7 +104,7 @@ impl Bus {
         Ok(parse_reply(code, &buf))
     }
 
-    /// 讀取一個 VCP 代碼，雜訊會自動重試。
+    /// 讀取一個 VCP 碼，雜訊會自動重試。
     pub fn get(&mut self, code: u8) -> io::Result<Reply> {
         self.locked(|bus| {
             let mut last = io::Error::other("螢幕沒有正確回應");
@@ -120,7 +120,7 @@ impl Bus {
         })
     }
 
-    /// 寫入一個 VCP 代碼；螢幕不會回報是否接受，需要另外讀回確認。
+    /// 寫入一個 VCP 碼；螢幕不會回報是否接受，需要另外讀回確認。
     pub fn set(&mut self, code: u8, value: u16) -> io::Result<()> {
         let [hi, lo] = value.to_be_bytes();
         let request = packet([0x03, code, hi, lo]);
@@ -209,7 +209,7 @@ pub fn find(model: &str) -> Result<Bus> {
     if is_missing {
         bail!("找不到顯示卡的 /dev/i2c-*，請先載入 i2c-dev 核心模組");
     }
-    bail!("找不到 {model}，請確認螢幕已連接並開啟 DDC/CI")
+    bail!("找不到 {model}，請確認螢幕已接上並開啟 DDC/CI")
 }
 
 #[cfg(test)]
@@ -242,11 +242,11 @@ mod tests {
         assert_eq!(
             parse_reply(0x10, &reply(0, 0x12, 50)),
             None,
-            "別的代碼的回應"
+            "別的 VCP 碼的回應"
         );
         let mut bad = reply(0, 0x10, 50);
         bad[9] ^= 1;
-        assert_eq!(parse_reply(0x10, &bad), None, "校驗錯誤");
+        assert_eq!(parse_reply(0x10, &bad), None, "檢查碼錯誤");
         assert_eq!(
             parse_reply(0x10, &[0x6E, 0x80, 0xBE, 0, 0, 0, 0, 0, 0, 0, 0]),
             None,
