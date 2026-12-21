@@ -2,7 +2,8 @@
 name = "ma270u"
 version = "0.2.0"
 edition = "2024"
-description = "BenQ MA270U 螢幕控制工具 (DDC/CI)"
+description = "Linux control tool for the BenQ MA270U monitor (DDC/CI)"
+license = "MIT"
 
 [dependencies]
 adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
@@ -19,7 +20,7 @@ x11rb = "0.14.0"
 lto = true
 strip = true
 
-# 規範見 AGENTS.md；clippy 以 `-D warnings` 執行，warn 即視為錯誤。
+# See AGENTS.md for conventions; clippy runs with `-D warnings`, so warnings are errors.
 [lints.rust]
 unsafe_code = "forbid"
 

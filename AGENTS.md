@@ -19,7 +19,7 @@ XDG_CONFIG_HOME=$(mktemp -d) MA270U_DRY_RUN=1 cargo test gui_flow -- --ignored -
 
 ## 新增螢幕設定
 
-VCP 碼必須有來源 (官方對照表或實機驗證)，推測的值要在標籤和 `README.md` 標明。螢幕會默默丟棄不接受的寫入，所以一律透過 `Monitor::write` 寫入並讀回確認。
+VCP 碼必須有來源 (硬體實機驗證或 DDC/CI 規格)，推測的值要在標籤和 `README.md` 標明。螢幕會默默丟棄不接受的寫入，所以一律透過 `Monitor::write` 寫入並讀回確認。
 
 ## Rust
 
@@ -31,11 +31,11 @@ lint 已強制不用 `unsafe` 和不可 panic。lint 管不到的部分：
 - 行為修改要補單元測試，包含錯誤路徑。等待明確的條件而不是固定時間；路徑等環境資訊用參數傳入。
 - 新增相依套件時，在 commit 說明原因。
 
-審查程式碼或遇到上面沒涵蓋的情況時，讀完整規範 `../ertangle/docs/agents/rust-conventions.md`。
+審查程式碼或遇到上面沒涵蓋的情況時，依照 Rust API Guidelines 與周邊程式的既有寫法。
 
 ## 中文
 
-註解、Rustdoc 與 `README.zh-TW.md` 使用台灣正體中文；`README.md` 是英文版，修改其中一份時同步另一份。
+程式註解、Rustdoc 與 `README.md` 使用英文；`README.zh-TW.md` 與 `po/zh_TW.po` 使用台灣正體中文。兩份 README 修改其中一份時同步另一份。
 
 Rust 程式裡使用者看得到的介面、命令列與錯誤字串，一律寫成英文 `msgid` 並經過 `tr` 或 `tf`，繁體中文翻譯放在 `po/zh_TW.po`。新增或修改字串時，同時更新 `po/ma270u.pot` 與 `po/zh_TW.po`。
 
@@ -46,7 +46,7 @@ Rust 程式裡使用者看得到的介面、命令列與錯誤字串，一律寫
 - 檔名、路徑、指令和識別字以反引號包裹。
 - 「項目」指設定項 (item)，project 寫「專案」；螢幕的設定編號稱為「VCP 碼」。
 
-撰寫整段文件或不確定用語時，查 `../ertangle/.agents/skills/taiwanese-tech-writing/SKILL.md` 的對照表。
+撰寫整段文件或不確定用語時，使用台灣慣用的技術詞彙，避免中國大陸用語。
 
 ## 提交
 

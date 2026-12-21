@@ -101,3 +101,9 @@ ma270u app add mpv cinema       # 使用 mpv 時切到電影模式，離開後�
 | `po/zh_TW.po` | 繁體中文翻譯；`po/ma270u.pot` 是範本 |
 
 測試：`cargo test` (不會碰到螢幕)。開發規範見 `AGENTS.md`。
+
+## 授權
+
+MIT，見 [LICENSE](LICENSE)。
+
+本專案為非官方工具，與 BenQ 無關；文中提及之商標均歸原權利人所有。

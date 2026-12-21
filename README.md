@@ -101,3 +101,9 @@ ma270u app add mpv cinema        # switch to Cinema mode while using mpv, switch
 | `po/zh_TW.po` | Traditional Chinese translations; `po/ma270u.pot` is the template |
 
 Tests: `cargo test` (does not touch the monitor). See `AGENTS.md` for development conventions.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+This is an unofficial project and is not affiliated with or endorsed by BenQ. All trademarks belong to their respective owners.
