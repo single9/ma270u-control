@@ -4,10 +4,10 @@ use anyhow::{Context, Result, bail};
 
 use crate::automation::{Rules, format_time, parse_mode, parse_time};
 use crate::controls::{self, CONTROLS, Control, Kind};
-use crate::i18n::{tf, tr};
+use crate::i18n::{Language, tf, tr};
 use crate::monitor::Monitor;
 use crate::windows::Windows;
-use crate::{daemon, panel, profiles};
+use crate::{config, daemon, panel, profiles};
 
 const USAGE: &str = "\
 BenQ MA270U control tool; run without arguments to open the GUI
@@ -22,8 +22,55 @@ Usage:
   ma270u schedule [add 22:00 PROFILE | delete 22:00]
   ma270u app [add APP MODE | delete APP]
   ma270u windows                    list names of open apps, for use with app
+  ma270u lang [auto|en|zh-TW]       show or save the interface language
+  ma270u --lang LANG [command]      use auto, en or zh-TW for this run only
 
 Controls:";
+
+/// `--lang` 的用法錯誤。
+#[derive(Debug, PartialEq, Eq)]
+pub enum LangError {
+    /// 沒有接語言名稱。
+    Missing,
+    /// 不支援的語言名稱。
+    Invalid(String),
+}
+
+impl LangError {
+    /// 給使用者看的訊息。
+    pub fn message(&self) -> String {
+        match self {
+            Self::Missing => tr("--lang needs a value: auto, en or zh-TW").into(),
+            Self::Invalid(value) => unsupported(value),
+        }
+    }
+}
+
+fn unsupported(value: &str) -> String {
+    tf(
+        "Unsupported language \"{value}\"; use auto, en or zh-TW",
+        &[("value", value)],
+    )
+}
+
+/// 取出子指令前的 `--lang`，回傳語言與剩下的參數；重複指定時以最後一個為準。
+pub fn split_lang(mut args: &[String]) -> Result<(Language, &[String]), LangError> {
+    let mut lang = Language::Auto;
+    while let Some((first, mut rest)) = args.split_first() {
+        let value = if first == "--lang" {
+            let (value, after) = rest.split_first().ok_or(LangError::Missing)?;
+            rest = after;
+            value.as_str()
+        } else if let Some(value) = first.strip_prefix("--lang=") {
+            value
+        } else {
+            break;
+        };
+        lang = Language::parse(value).ok_or_else(|| LangError::Invalid(value.into()))?;
+        args = rest;
+    }
+    Ok((lang, args))
+}
 
 fn usage() -> String {
     let mut out = tr(USAGE).to_string();
@@ -159,6 +206,20 @@ fn app(args: &[&str]) -> Result<()> {
     rules.save()
 }
 
+fn save_language(value: &str, save: impl FnOnce(Language) -> Result<()>) -> Result<()> {
+    let lang = Language::parse(value).with_context(|| unsupported(value))?;
+    save(lang)
+}
+
+fn language(args: &[&str]) -> Result<()> {
+    match *args {
+        [] => println!("{}", config::language()?.as_str()),
+        [value] => save_language(value, config::set_language)?,
+        _ => return unknown(),
+    }
+    Ok(())
+}
+
 fn windows() -> Result<()> {
     for class in Windows::connect()?.open_classes() {
         println!("{class}");
@@ -177,6 +238,7 @@ pub fn run(args: &[String]) -> Result<()> {
         ["profile", rest @ ..] => profile(rest)?,
         ["schedule", rest @ ..] => schedule(rest)?,
         ["app", rest @ ..] => app(rest)?,
+        ["lang", rest @ ..] => language(rest)?,
         ["tray"] => daemon::run()?,
         ["panel"] => panel::run()?,
         ["windows"] => windows()?,
@@ -196,6 +258,42 @@ mod tests {
         assert!(minute("25:00").is_err());
         assert!(run(&["bogus".into()]).is_err());
         assert!(profile(&["save"]).is_err(), "缺少名稱");
+    }
+
+    fn split(args: &[&str]) -> Result<(Language, Vec<String>), LangError> {
+        let args: Vec<String> = args.iter().map(|arg| (*arg).into()).collect();
+        split_lang(&args).map(|(lang, rest)| (lang, rest.to_vec()))
+    }
+
+    #[test]
+    fn lang_option_is_split_from_the_command() {
+        let get = vec!["get".to_string()];
+        assert_eq!(split(&["get"]), Ok((Language::Auto, get.clone())));
+        assert_eq!(
+            split(&["--lang", "en", "get"]),
+            Ok((Language::En, get.clone()))
+        );
+        assert_eq!(split(&["--lang=en", "get"]), Ok((Language::En, get)));
+        assert_eq!(split(&["--lang", "zh-TW"]), Ok((Language::ZhTw, vec![])));
+        assert_eq!(split(&["--lang"]), Err(LangError::Missing));
+        for args in [&["--lang", "fr"][..], &["--lang=fr"]] {
+            assert_eq!(split(args), Err(LangError::Invalid("fr".into())));
+        }
+        assert!(LangError::Invalid("fr".into()).message().contains("fr"));
+    }
+
+    #[test]
+    fn lang_command_saves_only_valid_values() {
+        let mut saved = None;
+        save_language("zh-tw", |lang| {
+            saved = Some(lang);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(saved, Some(Language::ZhTw));
+        assert!(save_language("fr", |_| bail!("不應寫入")).is_err());
+        assert!(save_language("en", |_| bail!("寫入失敗")).is_err());
+        assert!(run(&["lang".into(), "en".into(), "x".into()]).is_err());
     }
 
     #[test]

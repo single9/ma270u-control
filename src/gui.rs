@@ -14,7 +14,7 @@ use gtk::glib;
 
 use crate::automation::{Rules, format_time, parse_time};
 use crate::controls::{self, Choice, Control, Kind};
-use crate::i18n::tr;
+use crate::i18n::{Language, tr};
 use crate::monitor::{Monitor, Values};
 use crate::windows::Windows;
 use crate::worker::{self, Event, Job, Queue};
@@ -216,7 +216,41 @@ impl Ui {
             &["usbc-config", "usbc-awake", "charging"],
         );
         self.group(&page, tr("Other"), "", &["led", "res-notice", "language"]);
+        page.add(&self.interface_group());
         page
+    }
+
+    /// 應用程式本身的設定；不放進 `widgets`，和螢幕的 VCP 碼無關。
+    fn interface_group(self: &Rc<Self>) -> adw::PreferencesGroup {
+        const CHOICES: [Language; 3] = [Language::Auto, Language::En, Language::ZhTw];
+        let labels = [tr("System Default"), "English", "繁體中文"];
+        let row = adw::ComboRow::builder()
+            .title(tr("Interface Language"))
+            .model(&gtk::StringList::new(&labels))
+            .build();
+        let saved = config::language().unwrap_or_default();
+        let index = CHOICES.iter().position(|lang| *lang == saved);
+        row.set_selected(index.unwrap_or_default() as u32);
+        // 選好目前的值之後才連接，只有使用者的變更會觸發
+        let ui = Rc::downgrade(self);
+        row.connect_selected_notify(move |row| {
+            let lang = CHOICES.get(row.selected() as usize);
+            if let (Some(ui), Some(lang)) = (ui.upgrade(), lang) {
+                ui.save_language(*lang);
+            }
+        });
+        let group = adw::PreferencesGroup::builder()
+            .title(tr("Interface"))
+            .build();
+        group.add(&row);
+        group
+    }
+
+    fn save_language(&self, lang: Language) {
+        match config::set_language(lang) {
+            Ok(()) => self.toast(tr("Restart the app to apply the language change")),
+            Err(e) => self.show_error(&e),
+        }
     }
 
     /// 修改自動化規則並重新顯示。

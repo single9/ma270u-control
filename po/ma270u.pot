@@ -33,6 +33,8 @@ msgid ""
 "  ma270u schedule [add 22:00 PROFILE | delete 22:00]\n"
 "  ma270u app [add APP MODE | delete APP]\n"
 "  ma270u windows                    list names of open apps, for use with app\n"
+"  ma270u lang [auto|en|zh-TW]       show or save the interface language\n"
+"  ma270u --lang LANG [command]      use auto, en or zh-TW for this run only\n"
 "\n"
 "Controls:"
 msgstr ""
@@ -524,4 +526,22 @@ msgid "Cannot connect to X11"
 msgstr ""
 
 msgid "Screen not found"
+msgstr ""
+
+msgid "System Default"
+msgstr ""
+
+msgid "Interface"
+msgstr ""
+
+msgid "Interface Language"
+msgstr ""
+
+msgid "Restart the app to apply the language change"
+msgstr ""
+
+msgid "--lang needs a value: auto, en or zh-TW"
+msgstr ""
+
+msgid "Unsupported language \"{value}\"; use auto, en or zh-TW"
 msgstr ""

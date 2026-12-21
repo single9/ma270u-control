@@ -48,10 +48,15 @@ Profiles are stored in `~/.config/ma270u/profiles.json`.
 
 ### Language
 
-The GUI, command line and error messages are available in English and Traditional Chinese. The language is chosen from `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG`, in that order. `zh_TW`, `zh_HK` and `zh_Hant` show Traditional Chinese; every other locale shows English. `LANGUAGE` is a colon-separated preference list, in which whichever of Traditional Chinese or English comes first wins.
+The GUI, command line and error messages are available in English and Traditional Chinese. By default (`auto`) the language is chosen from `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG`, in that order. `zh_TW`, `zh_HK` and `zh_Hant` show Traditional Chinese; every other locale shows English. `LANGUAGE` is a colon-separated preference list, in which whichever of Traditional Chinese or English comes first wins.
+
+To choose a language manually, pick "Interface Language" on the "System" page of the GUI (applied after restarting the app), or use the command line. The setting is stored in `~/.config/ma270u/settings.json`. `--lang` goes before the command, takes priority over the saved setting and only affects that run.
 
 ```bash
-LANGUAGE=zh_TW ma270u get       # use Traditional Chinese for this command
+ma270u lang                      # show the saved setting
+ma270u lang zh-TW                # save it: auto, en or zh-TW
+ma270u --lang en get             # use English for this command only
+LANGUAGE=zh_TW ma270u get        # applies when the saved setting is auto
 ```
 
 ### Automation

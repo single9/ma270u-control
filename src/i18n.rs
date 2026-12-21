@@ -4,9 +4,46 @@ use std::collections::HashMap;
 use std::env;
 use std::sync::OnceLock;
 
+use crate::config;
+
 type Catalog = HashMap<String, String>;
 
 const ZH_TW: &str = include_str!("../po/zh_TW.po");
+
+static CATALOG: OnceLock<Option<Catalog>> = OnceLock::new();
+
+/// 介面語言設定。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    /// 跟隨系統語系。
+    #[default]
+    Auto,
+    /// 英文。
+    En,
+    /// 台灣正體中文。
+    ZhTw,
+}
+
+impl Language {
+    /// 解析語言名稱，不分大小寫；不支援時回傳 `None`。
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "en" | "en_us" | "en-us" => Some(Self::En),
+            "zh" | "zh_tw" | "zh-tw" | "zh_hant" | "zh-hant" => Some(Self::ZhTw),
+            _ => None,
+        }
+    }
+
+    /// 儲存與顯示用的名稱。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::En => "en",
+            Self::ZhTw => "zh-TW",
+        }
+    }
+}
 
 /// `.po` 檔裡的一筆資料。
 #[derive(Default)]
@@ -134,12 +171,43 @@ fn wants_zh_tw(var: impl Fn(&str) -> Option<String>) -> bool {
         .is_some_and(|locale| is_traditional_chinese(&locale))
 }
 
-/// 目前語系的翻譯表；英文不需要解析。
+/// 依序看命令列指定、儲存的設定、環境變數。
+fn use_zh_tw(cli: Language, saved: Language, var: impl Fn(&str) -> Option<String>) -> bool {
+    let chosen = if cli == Language::Auto { saved } else { cli };
+    match chosen {
+        Language::Auto => wants_zh_tw(var),
+        Language::En => false,
+        Language::ZhTw => true,
+    }
+}
+
+fn load(is_zh_tw: bool) -> Option<Catalog> {
+    is_zh_tw.then(|| parse_po(ZH_TW))
+}
+
+fn env_var(name: &str) -> Option<String> {
+    env::var(name).ok()
+}
+
+/// 設定本行程的語言；必須在第一次呼叫 [`tr`] 或 [`tf`] 之前呼叫。
+///
+/// `lang` 是 [`Language::Auto`] 時採用儲存的設定。
+pub fn init(lang: Language) {
+    // 讀取設定要在初始化翻譯表之前：錯誤訊息本身也會用到翻譯表
+    let saved = match lang {
+        Language::Auto => config::language().unwrap_or_else(|e| {
+            let error = format!("{e:#}");
+            eprintln!("{}", tf("Error: {error}", &[("error", &error)]));
+            Language::Auto
+        }),
+        Language::En | Language::ZhTw => Language::Auto,
+    };
+    CATALOG.get_or_init(|| load(use_zh_tw(lang, saved, env_var)));
+}
+
+/// 目前語系的翻譯表；沒有呼叫過 [`init`] 時只看環境變數。
 fn catalog() -> Option<&'static Catalog> {
-    static CATALOG: OnceLock<Option<Catalog>> = OnceLock::new();
-    CATALOG
-        .get_or_init(|| wants_zh_tw(|name| env::var(name).ok()).then(|| parse_po(ZH_TW)))
-        .as_ref()
+    CATALOG.get_or_init(|| load(wants_zh_tw(env_var))).as_ref()
 }
 
 /// 翻譯字串；英文語系或沒有翻譯時回傳 `msgid`。
@@ -254,6 +322,40 @@ msgstr ""
             assert!(!detect(&[("LANG", locale)]), "{locale}");
         }
         assert!(!detect(&[]));
+    }
+
+    #[test]
+    fn language_names() {
+        let names = [
+            (Language::Auto, &["auto", "AUTO"][..]),
+            (Language::En, &["en", "en_US", "en-us"][..]),
+            (
+                Language::ZhTw,
+                &["zh", "zh_TW", "zh-tw", "zh_Hant", "zh-hant"][..],
+            ),
+        ];
+        for (lang, texts) in names {
+            for text in texts {
+                assert_eq!(Language::parse(text), Some(lang), "{text}");
+            }
+            assert_eq!(Language::parse(lang.as_str()), Some(lang));
+        }
+        for text in ["", "fr", "zh_CN"] {
+            assert_eq!(Language::parse(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn language_precedence() {
+        use Language::{Auto, En, ZhTw};
+        let zh_env = |_: &str| Some("zh_TW".to_string());
+        let en_env = |_: &str| Some("en".to_string());
+        assert!(!use_zh_tw(En, ZhTw, zh_env));
+        assert!(use_zh_tw(ZhTw, En, en_env));
+        assert!(!use_zh_tw(Auto, En, zh_env));
+        assert!(use_zh_tw(Auto, ZhTw, en_env));
+        assert!(use_zh_tw(Auto, Auto, zh_env));
+        assert!(!use_zh_tw(Auto, Auto, en_env));
     }
 
     #[test]

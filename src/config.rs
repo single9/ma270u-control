@@ -9,16 +9,17 @@ use std::{env, process, thread};
 
 use anyhow::{Context, Result, bail};
 use rustix::process::{Pid, Signal, kill_process};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::i18n::{tf, tr};
+use crate::i18n::{Language, tf, tr};
 
 fn config_home() -> Result<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(|| env::home_dir().map(|home| home.join(".config")))
-        .context(tr("Home directory not found"))
+        // 延後翻譯：`i18n::init` 讀取設定時還不能初始化翻譯表
+        .with_context(|| tr("Home directory not found"))
 }
 
 /// 代入 `{path}` 的訊息。
@@ -56,6 +57,41 @@ fn replace(path: &Path, text: &str) -> io::Result<()> {
 /// 覆寫 JSON 檔，必要時建立目錄。
 pub fn write_json(path: &Path, value: &Value) -> Result<()> {
     replace(path, &format!("{value:#}\n")).with_context(|| path_message("Cannot save {path}", path))
+}
+
+const SETTINGS: &str = "settings.json";
+
+fn read_language(file: &Path) -> Result<Language> {
+    let invalid = || path_message("{path}: invalid format", file);
+    let Some(value) = read_json(file)? else {
+        return Ok(Language::Auto);
+    };
+    match value.as_object().with_context(invalid)?.get("language") {
+        None => Ok(Language::Auto),
+        Some(name) => name
+            .as_str()
+            .and_then(Language::parse)
+            .with_context(invalid),
+    }
+}
+
+fn write_language(file: &Path, lang: Language) -> Result<()> {
+    let mut value = read_json(file)?.unwrap_or_else(|| Value::Object(Map::new()));
+    value
+        .as_object_mut()
+        .with_context(|| path_message("{path}: invalid format", file))?
+        .insert("language".into(), lang.as_str().into());
+    write_json(file, &value)
+}
+
+/// 儲存的介面語言；沒有設定時是 [`Language::Auto`]。
+pub fn language() -> Result<Language> {
+    read_language(&path(SETTINGS)?)
+}
+
+/// 儲存介面語言，保留其他設定。
+pub fn set_language(lang: Language) -> Result<()> {
+    write_language(&path(SETTINGS)?, lang)
 }
 
 /// 更新程式後，舊行程的執行檔連結會帶有 " (deleted)"。
@@ -276,6 +312,27 @@ mod tests {
             write_json(&file.join("b.json"), &Value::Null).is_err(),
             "上層是檔案，無法寫入"
         );
+    }
+
+    #[test]
+    fn language_is_saved_and_validated() {
+        let dir = TempDir::new("language");
+        let file = dir.0.join("settings.json");
+        assert_eq!(read_language(&file).unwrap(), Language::Auto);
+        write_json(&file, &serde_json::json!({"other": 1})).unwrap();
+        assert_eq!(read_language(&file).unwrap(), Language::Auto);
+        for lang in [Language::ZhTw, Language::En, Language::Auto] {
+            write_language(&file, lang).unwrap();
+            assert_eq!(read_language(&file).unwrap(), lang);
+        }
+        assert_eq!(read_json(&file).unwrap().unwrap()["other"], 1);
+        for bad in [r#"{"language":"fr"}"#, r#"{"language":1}"#, "[]", "{"] {
+            fs::write(&file, bad).unwrap();
+            assert!(read_language(&file).is_err(), "{bad}");
+        }
+        assert!(write_language(&file, Language::En).is_err(), "損毀的檔案");
+        fs::write(&file, "[]").unwrap();
+        assert!(write_language(&file, Language::En).is_err(), "不是物件");
     }
 
     #[test]

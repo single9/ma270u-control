@@ -48,10 +48,15 @@ ma270u --help                   # 所有項目與可用的值
 
 ### 介面語言
 
-介面、命令列與錯誤訊息支援英文與繁體中文，依序由 `LANGUAGE`、`LC_ALL`、`LC_MESSAGES`、`LANG` 決定。`zh_TW`、`zh_HK`、`zh_Hant` 顯示繁體中文，其他語系一律顯示英文。`LANGUAGE` 是以冒號分隔的偏好清單，先出現的繁體中文或英文生效。
+介面、命令列與錯誤訊息支援英文與繁體中文。預設 (`auto`) 依序由 `LANGUAGE`、`LC_ALL`、`LC_MESSAGES`、`LANG` 決定。`zh_TW`、`zh_HK`、`zh_Hant` 顯示繁體中文，其他語系一律顯示英文。`LANGUAGE` 是以冒號分隔的偏好清單，先出現的繁體中文或英文生效。
+
+要手動選擇語言，可在介面的「系統」分頁設定「介面語言」(重新開啟應用程式後套用)，或使用命令列。設定存在 `~/.config/ma270u/settings.json`。`--lang` 放在子指令之前，優先於儲存的設定，且只影響該次執行。
 
 ```bash
-LANGUAGE=en ma270u get          # 暫時改用英文
+ma270u lang                      # 顯示儲存的設定
+ma270u lang zh-TW                # 儲存設定：auto、en 或 zh-TW
+ma270u --lang en get             # 只有這次使用英文
+LANGUAGE=en ma270u get           # 儲存的設定是 auto 時生效
 ```
 
 ### 自動化

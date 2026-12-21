@@ -34,6 +34,8 @@ msgid ""
 "  ma270u schedule [add 22:00 PROFILE | delete 22:00]\n"
 "  ma270u app [add APP MODE | delete APP]\n"
 "  ma270u windows                    list names of open apps, for use with app\n"
+"  ma270u lang [auto|en|zh-TW]       show or save the interface language\n"
+"  ma270u --lang LANG [command]      use auto, en or zh-TW for this run only\n"
 "\n"
 "Controls:"
 msgstr ""
@@ -49,6 +51,8 @@ msgstr ""
 "  ma270u schedule [add 22:00 情境 | delete 22:00]\n"
 "  ma270u app [add 程式 色彩模式 | delete 程式]\n"
 "  ma270u windows                    列出開啟中的程式名稱，供 app 使用\n"
+"  ma270u lang [auto|en|zh-TW]       顯示或儲存介面語言\n"
+"  ma270u --lang LANG [指令]         只在這次執行使用 auto、en 或 zh-TW\n"
 "\n"
 "項目："
 
@@ -540,3 +544,21 @@ msgstr "無法連線到 X11"
 
 msgid "Screen not found"
 msgstr "找不到螢幕"
+
+msgid "System Default"
+msgstr "跟隨系統"
+
+msgid "Interface"
+msgstr "介面"
+
+msgid "Interface Language"
+msgstr "介面語言"
+
+msgid "Restart the app to apply the language change"
+msgstr "重新開啟應用程式後套用語言變更"
+
+msgid "--lang needs a value: auto, en or zh-TW"
+msgstr "`--lang` 需要指定值：`auto`、`en` 或 `zh-TW`"
+
+msgid "Unsupported language \"{value}\"; use auto, en or zh-TW"
+msgstr "不支援的語言「{value}」；請使用 `auto`、`en` 或 `zh-TW`"

@@ -1,11 +1,11 @@
 #!/bin/sh
-# 編譯並安裝到 ~/.local，不需要 root。
+# Build and install into ~/.local; root is not required.
 set -eu
 cd "$(dirname "$0")"
 
 for pkg in gtk4 libadwaita-1; do
     pkg-config --exists "$pkg" || {
-        echo "缺少編譯用套件，請先執行：sudo apt install libgtk-4-dev libadwaita-1-dev" >&2
+        echo "Missing build dependencies. Install them with: sudo apt install libgtk-4-dev libadwaita-1-dev" >&2
         exit 1
     }
 done
@@ -17,4 +17,4 @@ install -Dm755 "${CARGO_TARGET_DIR:-target}/release/ma270u" "$bin"
 mkdir -p "$apps"
 sed "s|@BIN@|$bin|" data/local.ma270u.Control.desktop > "$apps/local.ma270u.Control.desktop"
 update-desktop-database "$apps" 2>/dev/null || true
-echo "已安裝 $bin"
+echo "Installed $bin"
