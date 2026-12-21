@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 use std::iter;
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
 use crate::controls::{self, CONTROLS, Control, HDR, PROFILE_KEYS, QUICK_KEYS};
-use crate::ddc::{self, Bus, Reply};
+use crate::ddc::{self, Bus, Reply, VcpBus};
 
 /// 項目名稱對應的值。
 pub type Values = BTreeMap<String, i32>;
@@ -51,21 +51,26 @@ fn read_stable(mut read: impl FnMut() -> Result<Values>) -> Result<Values> {
 }
 
 /// 已連線的 MA270U。
-pub struct Monitor {
-    bus: Bus,
+pub struct Monitor<B = Bus> {
+    bus: B,
     /// 設定 `MA270U_DRY_RUN` 時只印出、不寫入螢幕
     is_dry_run: bool,
+    /// 等待螢幕生效的方式；測試時改為不等待
+    pause: fn(Duration),
 }
 
-impl Monitor {
+impl Monitor<Bus> {
     /// 尋找並連線到螢幕。
     pub fn open() -> Result<Self> {
         Ok(Self {
             bus: ddc::find("MA270U")?,
             is_dry_run: std::env::var_os("MA270U_DRY_RUN").is_some_and(|v| !v.is_empty()),
+            pause: sleep,
         })
     }
+}
 
+impl<B: VcpBus> Monitor<B> {
     /// 目前模式不支援的項目回傳 `None`。
     pub fn read(&mut self, control: &Control) -> Result<Option<i32>> {
         let reply = self
@@ -121,11 +126,14 @@ impl Monitor {
 
     fn confirm(&mut self, control: &Control, value: i32) -> Result<()> {
         let timing = Timing::of(control);
-        sleep(Duration::from_millis(timing.settle));
-        let start = Instant::now();
+        if timing.settle > 0 {
+            (self.pause)(Duration::from_millis(timing.settle));
+        }
+        let mut waited = 0u64;
         let mut last_read = Ok(None);
-        while start.elapsed() < Duration::from_millis(timing.limit) {
-            sleep(Duration::from_millis(timing.step));
+        while waited < timing.limit {
+            (self.pause)(Duration::from_millis(timing.step));
+            waited += timing.step;
             last_read = self.read(control);
             if matches!(last_read, Ok(Some(actual)) if actual == value) {
                 return Ok(());
@@ -155,7 +163,7 @@ impl Monitor {
             }
             self.write(control, value)?;
             if is_mode {
-                sleep(Duration::from_millis(500));
+                (self.pause)(Duration::from_millis(500));
             }
         }
         Ok(())
@@ -164,7 +172,149 @@ impl Monitor {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+    use std::io;
+
     use super::*;
+
+    /// 假的螢幕：先依序回應 `script`，沒有腳本時回報最後寫入的值。
+    #[derive(Default)]
+    struct MockBus {
+        /// `None` 代表讀取失敗；最後一筆會一直重複
+        script: VecDeque<Option<Reply>>,
+        registers: BTreeMap<u8, u16>,
+        reads: usize,
+        writes: Vec<(u8, u16)>,
+    }
+
+    impl VcpBus for MockBus {
+        fn get(&mut self, code: u8) -> io::Result<Reply> {
+            self.reads += 1;
+            let scripted = if self.script.len() > 1 {
+                self.script.pop_front()
+            } else {
+                self.script.front().copied()
+            };
+            match scripted {
+                Some(reply) => reply.ok_or_else(|| io::Error::other("匯流排錯誤")),
+                None => Ok(self
+                    .registers
+                    .get(&code)
+                    .map_or(Reply::Unsupported, |&v| Reply::Value(v))),
+            }
+        }
+
+        fn set(&mut self, code: u8, value: u16) -> io::Result<()> {
+            self.writes.push((code, value));
+            self.registers.insert(code, value);
+            Ok(())
+        }
+    }
+
+    impl<B: VcpBus> Monitor<B> {
+        fn with_bus(bus: B, is_dry_run: bool) -> Self {
+            Self {
+                bus,
+                is_dry_run,
+                pause: |_| {},
+            }
+        }
+    }
+
+    fn scripted(script: &[Option<Reply>]) -> Monitor<MockBus> {
+        let bus = MockBus {
+            script: script.iter().copied().collect(),
+            ..MockBus::default()
+        };
+        Monitor::with_bus(bus, false)
+    }
+
+    fn error_text(result: Result<()>) -> String {
+        format!("{:#}", result.unwrap_err())
+    }
+
+    #[test]
+    fn read_decodes_reply_and_adds_context() {
+        let brightness = controls::get("brightness");
+        let mut monitor = scripted(&[Some(Reply::Value(42))]);
+        assert_eq!(monitor.read(brightness).unwrap(), Some(42));
+        let mut monitor = scripted(&[Some(Reply::Unsupported)]);
+        assert_eq!(monitor.read(brightness).unwrap(), None);
+        let error = scripted(&[None]).read(brightness).unwrap_err();
+        assert_eq!(format!("{error:#}"), "讀取亮度失敗: 匯流排錯誤");
+    }
+
+    #[test]
+    fn write_rejects_out_of_range_value() {
+        let mut monitor = scripted(&[]);
+        let result = monitor.write(controls::get("volume"), 60);
+        assert!(error_text(result).contains("不允許的值"));
+        assert!(monitor.bus.writes.is_empty());
+    }
+
+    #[test]
+    fn dry_run_never_touches_the_bus() {
+        let mut monitor = Monitor::with_bus(MockBus::default(), true);
+        monitor.write(controls::get("brightness"), 30).unwrap();
+        assert!(monitor.bus.writes.is_empty());
+        assert_eq!(monitor.bus.reads, 0);
+    }
+
+    #[test]
+    fn write_waits_until_readback_matches() {
+        let stale = Some(Reply::Value(10));
+        let mut monitor = scripted(&[stale, stale, Some(Reply::Value(30))]);
+        monitor.write(controls::get("brightness"), 30).unwrap();
+        assert_eq!(monitor.bus.writes, [(0x10, 30)]);
+        assert_eq!(monitor.bus.reads, 3);
+    }
+
+    #[test]
+    fn write_fails_when_screen_keeps_old_value() {
+        let mut monitor = scripted(&[Some(Reply::Value(10))]);
+        let error = error_text(monitor.write(controls::get("brightness"), 30));
+        assert!(error.contains("螢幕沒有接受"), "{error}");
+        assert!(!error.contains("HDR"), "{error}");
+
+        let mut monitor = scripted(&[Some(Reply::Value(0x0227))]);
+        let error = error_text(monitor.write(controls::get("mode"), HDR));
+        assert!(error.contains("螢幕沒有接受"), "{error}");
+        assert!(error.contains("需要 HDR 訊號"), "{error}");
+    }
+
+    #[test]
+    fn write_reports_readback_error() {
+        let mut monitor = scripted(&[None]);
+        let error = error_text(monitor.write(controls::get("brightness"), 30));
+        assert!(error.contains("匯流排錯誤"), "{error}");
+    }
+
+    #[test]
+    fn apply_writes_mode_only_when_it_differs() {
+        let values: Values = [
+            ("mode", 0x22),
+            ("bi", 0),
+            ("brightness", 30),
+            ("contrast", 40),
+            ("sharpness", 5),
+            ("lowblue", 2),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value))
+        .collect();
+        let others = [(0x81, 0), (0x10, 30), (0x12, 40), (0x87, 5), (0x19, 2)];
+
+        let mut monitor = scripted(&[]);
+        monitor.bus.registers.insert(0xDC, 0x22);
+        monitor.apply(&values).unwrap();
+        assert_eq!(monitor.bus.writes, others);
+
+        let mut monitor = scripted(&[]);
+        monitor.bus.registers.insert(0xDC, 0x0227);
+        monitor.apply(&values).unwrap();
+        assert_eq!(monitor.bus.writes.first(), Some(&(0xDC, 0x22)));
+        assert_eq!(monitor.bus.writes.get(1..), Some(&others[..]));
+    }
 
     fn feed(readings: &[i32]) -> Result<Values> {
         let mut readings = readings.iter();

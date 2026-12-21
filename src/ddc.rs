@@ -61,6 +61,24 @@ fn edid_name(edid: &[u8]) -> Option<String> {
         .map(|name| String::from_utf8_lossy(name).trim().to_string())
 }
 
+/// 收發 VCP 碼的介面，測試時以假的實作取代。
+pub trait VcpBus {
+    /// 讀取一個 VCP 碼。
+    fn get(&mut self, code: u8) -> io::Result<Reply>;
+    /// 寫入一個 VCP 碼。
+    fn set(&mut self, code: u8, value: u16) -> io::Result<()>;
+}
+
+impl VcpBus for Bus {
+    fn get(&mut self, code: u8) -> io::Result<Reply> {
+        Bus::get(self, code)
+    }
+
+    fn set(&mut self, code: u8, value: u16) -> io::Result<()> {
+        Bus::set(self, code, value)
+    }
+}
+
 /// 一台螢幕的 DDC/CI 通道。
 pub struct Bus {
     i2c: LinuxI2CBus,
