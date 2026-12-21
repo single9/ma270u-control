@@ -1,6 +1,8 @@
+use crate::automation::{Rules, format_time, parse_time};
 use crate::controls::{self, CONTROLS, Kind};
 use crate::monitor::Monitor;
-use crate::profiles;
+use crate::windows::Windows;
+use crate::{daemon, profiles};
 
 const USAGE: &str = "\
 BenQ MA270U 控制工具；不帶參數會開啟圖形介面
@@ -10,6 +12,10 @@ BenQ MA270U 控制工具；不帶參數會開啟圖形介面
   ma270u set 項目 值                例：set brightness 60、set volume +5、set mode coding
   ma270u profile list
   ma270u profile save|apply|delete 名稱
+  ma270u tray                       背景程式：系統匣圖示與自動切換
+  ma270u schedule [add 22:00 情境 | delete 22:00]
+  ma270u app [add 程式 色彩模式 | delete 程式]
+  ma270u windows                    列出開啟中的程式名稱，供 app 使用
 
 項目：";
 
@@ -18,6 +24,7 @@ fn usage() -> String {
     for c in CONTROLS {
         let values = match c.kind {
             Kind::Range { min, max } => format!("{min}–{max}"),
+            Kind::Switch { .. } => "on, off".into(),
             Kind::ColorWeak => "off、red1–red10、green1–green10".into(),
             Kind::Choice(list) => list.iter().map(|c| c.key).collect::<Vec<_>>().join(", "),
         };
@@ -29,6 +36,10 @@ fn usage() -> String {
 fn lookup(name: &str) -> Result<&'static controls::Control, String> {
     controls::find(name)
         .ok_or_else(|| format!("沒有「{name}」這個項目，執行 ma270u --help 查看清單"))
+}
+
+fn minute(text: &str) -> Result<u16, String> {
+    parse_time(text).ok_or_else(|| "時間格式是 22:00".into())
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -70,14 +81,53 @@ pub fn run(args: &[String]) -> Result<(), String> {
             profiles::put(name, Monitor::open()?.capture()?)?;
         }
         ["profile", "apply", name] => {
-            let all = profiles::load()?;
-            let (_, values) = all
-                .iter()
-                .find(|(n, _)| n == name)
-                .ok_or_else(|| format!("沒有名為「{name}」的情境"))?;
-            Monitor::open()?.apply(values)?;
+            Monitor::open()?.apply(&profiles::find(name)?)?;
         }
         ["profile", "delete", name] => profiles::delete(name)?,
+        ["tray"] => daemon::run()?,
+        ["windows"] => Windows::connect()?
+            .open_classes()
+            .iter()
+            .for_each(|c| println!("{c}")),
+        ["schedule"] => {
+            for s in Rules::load()?.schedule {
+                println!("{} {}", format_time(s.minute), s.profile);
+            }
+        }
+        ["schedule", "add", time, profile] => {
+            profiles::find(profile)?;
+            let mut rules = Rules::load()?;
+            rules.set_slot(minute(time)?, profile);
+            rules.save()?;
+        }
+        ["schedule", "delete", time] => {
+            let (mut rules, t) = (Rules::load()?, minute(time)?);
+            if !rules.schedule.iter().any(|s| s.minute == t) {
+                return Err(format!("沒有 {time} 的定時"));
+            }
+            rules.schedule.retain(|s| s.minute != t);
+            rules.save()?;
+        }
+        ["app"] => {
+            for a in Rules::load()?.apps {
+                println!("{} {}", a.class, controls::get("mode").describe(a.mode));
+            }
+        }
+        ["app", "add", class, mode] => {
+            let mode = controls::get("mode").parse(mode, || Err(String::new()))?;
+            let mut rules = Rules::load()?;
+            rules.set_app(class, mode);
+            rules.save()?;
+        }
+        ["app", "delete", class] => {
+            let mut rules = Rules::load()?;
+            let before = rules.apps.len();
+            rules.apps.retain(|a| !a.class.eq_ignore_ascii_case(class));
+            if rules.apps.len() == before {
+                return Err(format!("沒有「{class}」的規則"));
+            }
+            rules.save()?;
+        }
         _ => return Err(format!("看不懂的指令\n\n{}", usage())),
     }
     Ok(())

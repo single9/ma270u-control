@@ -1,32 +1,24 @@
 //! 情境檔：~/.config/ma270u/profiles.json，格式與 Python 版相同。
 
 use std::path::{Path, PathBuf};
-use std::{env, fs, io};
 
 use serde_json::{Map, Value};
 
-use crate::controls;
 use crate::monitor::Values;
+use crate::{config, controls};
 
 pub type Profiles = Vec<(String, Values)>;
 
 fn path() -> Result<PathBuf, String> {
-    env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| env::home_dir().map(|h| h.join(".config")))
-        .map(|p| p.join("ma270u/profiles.json"))
-        .ok_or_else(|| "找不到家目錄".into())
+    config::path("profiles.json")
 }
 
 fn load_from(path: &Path) -> Result<Profiles, String> {
-    let text = match fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
-        Err(e) => return Err(format!("無法讀取情境檔：{e}")),
+    let map = match config::read_json(path)? {
+        None => return Ok(vec![]),
+        Some(Value::Object(map)) => map,
+        Some(_) => return Err(format!("{} 格式錯誤", path.display())),
     };
-    let map: Map<String, Value> = serde_json::from_str(&text)
-        .map_err(|e| format!("情境檔 {} 格式錯誤：{e}", path.display()))?;
     Ok(map
         .into_iter()
         .map(|(name, v)| {
@@ -54,16 +46,7 @@ fn save_to(path: &Path, profiles: &Profiles) -> Result<(), String> {
             )
         })
         .collect();
-    let write = || -> io::Result<()> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        // 先寫暫存檔再換名，中途失敗也不會毀掉原檔
-        let tmp = path.with_extension("tmp");
-        fs::write(&tmp, serde_json::to_string_pretty(&map)?)?;
-        fs::rename(tmp, path)
-    };
-    write().map_err(|e| format!("無法儲存情境檔：{e}"))
+    config::write_json(path, &Value::Object(map))
 }
 
 pub fn load() -> Result<Profiles, String> {
@@ -78,6 +61,14 @@ pub fn put(name: &str, values: Values) -> Result<(), String> {
         None => all.push((name.into(), values)),
     }
     save_to(&path()?, &all)
+}
+
+pub fn find(name: &str) -> Result<Values, String> {
+    load()?
+        .into_iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v)
+        .ok_or_else(|| format!("沒有名為「{name}」的情境"))
 }
 
 pub fn delete(name: &str) -> Result<(), String> {
@@ -101,6 +92,8 @@ pub fn summary(values: &Values) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::{env, fs};
+
     use super::*;
 
     #[test]

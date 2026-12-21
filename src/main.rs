@@ -1,9 +1,13 @@
+mod automation;
 mod cli;
+mod config;
 mod controls;
+mod daemon;
 mod ddc;
 mod gui;
 mod monitor;
 mod profiles;
+mod windows;
 
 use std::process::ExitCode;
 

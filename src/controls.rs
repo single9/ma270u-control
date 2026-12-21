@@ -14,6 +14,10 @@ pub enum Kind {
         max: i32,
     },
     Choice(&'static [Choice]),
+    Switch {
+        on: i32,
+        off: i32,
+    },
     /// -10（紅）到 10（綠），0 為關閉
     ColorWeak,
 }
@@ -50,9 +54,16 @@ const fn choice(
     }
 }
 
+const fn switch(name: &'static str, code: u8, label: &'static str, on: i32, off: i32) -> Control {
+    Control {
+        name,
+        code,
+        label,
+        kind: Kind::Switch { on, off },
+    }
+}
+
 pub const HDR: i32 = 0x23;
-pub const MUTED: i32 = 1;
-pub const UNMUTED: i32 = 2;
 
 pub static CONTROLS: &[Control] = &[
     choice(
@@ -104,12 +115,7 @@ pub static CONTROLS: &[Control] = &[
             c("game", 5, "遊戲"),
         ],
     ),
-    choice(
-        "mute",
-        0x8D,
-        "靜音",
-        &[c("on", MUTED, "靜音"), c("off", UNMUTED, "未靜音")],
-    ),
+    switch("mute", 0x8D, "靜音", 1, 2),
     choice(
         "input",
         0x60,
@@ -185,6 +191,73 @@ pub static CONTROLS: &[Control] = &[
     range("sat-cyan", 0x5C, "青飽和度", 100),
     range("sat-blue", 0x5D, "藍飽和度", 100),
     range("sat-magenta", 0x5E, "洋紅飽和度", 100),
+    // 以下是 OSD 選單裡的設定
+    choice(
+        "ama",
+        0xF0,
+        "AMA 反應速度",
+        &[
+            c("off", 0, "關閉"),
+            c("high", 1, "高"),
+            c("premium", 2, "最高"),
+        ],
+    ),
+    choice(
+        "rgb-range",
+        0xEE,
+        "RGB 範圍",
+        &[
+            c("auto", 2, "自動偵測"),
+            c("full", 0, "完整 0–255"),
+            c("limited", 1, "有限 16–235"),
+        ],
+    ),
+    switch("backlight", 0x13, "背光控制（HDR）", 1, 0),
+    switch("input-auto", 0xF6, "自動切換輸入源", 1, 0),
+    choice(
+        "input-scan",
+        0xBE,
+        "輸入源掃描時間",
+        &[c("short", 0, "短"), c("standard", 1, "標準")],
+    ),
+    choice(
+        "usbc-config",
+        0x69,
+        "USB-C 設定",
+        &[
+            c("usb3", 1, "USB 3.2（4K 30 Hz）"),
+            c("usb2", 0, "USB 2.0（4K 60 Hz）"),
+        ],
+    ),
+    switch("usbc-awake", 0x6A, "USB-C 保持喚醒", 1, 0),
+    switch("charging", 0x68, "關機時持續充電", 1, 0),
+    switch("led", 0x67, "電源指示燈", 1, 0),
+    switch("res-notice", 0xEF, "解析度提示", 1, 0),
+    choice(
+        "language",
+        0xCC,
+        "OSD 語言",
+        &[
+            c("zh-tw", 0x01, "繁體中文"),
+            c("en", 0x02, "English"),
+            c("fr", 0x03, "Français"),
+            c("de", 0x04, "Deutsch"),
+            c("it", 0x05, "Italiano"),
+            c("ja", 0x06, "日本語"),
+            c("ko", 0x07, "한국어"),
+            c("ru", 0x09, "Русский"),
+            c("es", 0x0A, "Español"),
+            c("sv", 0x0B, "Svenska"),
+            c("zh-cn", 0x0D, "简体中文"),
+            c("pt", 0x0E, "Português"),
+            c("ar", 0x0F, "العربية"),
+            c("cs", 0x12, "Čeština"),
+            c("nl", 0x14, "Nederlands"),
+            c("hu", 0x1A, "Magyar"),
+            c("pl", 0x1E, "Polski"),
+            c("ro", 0x1F, "Română"),
+        ],
+    ),
 ];
 
 /// 情境儲存的項目，也是套用順序：先切模式，其他值才會寫進正確的模式。
@@ -211,13 +284,14 @@ impl Control {
         match self.kind {
             Kind::Range { min, max } => (min, max),
             Kind::ColorWeak => (-10, 10),
-            Kind::Choice(_) => (0, 0),
+            Kind::Choice(_) | Kind::Switch { .. } => (0, 0),
         }
     }
 
     pub fn allows(&self, v: i32) -> bool {
         match self.kind {
             Kind::Choice(list) => list.iter().any(|c| c.value == v),
+            Kind::Switch { on, off } => v == on || v == off,
             _ => (self.bounds().0..=self.bounds().1).contains(&v),
         }
     }
@@ -233,6 +307,7 @@ impl Control {
             },
             // 只有色彩模式的高位元組有意義
             Kind::Choice(_) if self.name != "mode" => lo,
+            Kind::Switch { .. } => lo,
             _ => i32::from(raw),
         }
     }
@@ -245,12 +320,23 @@ impl Control {
         }
     }
 
+    /// 選項值對應的英文代號。
+    pub fn key_of(&self, v: i32) -> Option<&'static str> {
+        match self.kind {
+            Kind::Choice(list) => list.iter().find(|c| c.value == v).map(|c| c.key),
+            _ => None,
+        }
+    }
+
     pub fn describe(&self, v: i32) -> String {
         match self.kind {
             Kind::Choice(list) => match list.iter().find(|c| c.value == v) {
                 Some(c) => format!("{} ({})", c.label, c.key),
                 None => format!("未知 0x{v:02x}"),
             },
+            Kind::Switch { on, .. } if v == on => "開 (on)".into(),
+            Kind::Switch { off, .. } if v == off => "關 (off)".into(),
+            Kind::Switch { .. } => format!("未知 0x{v:02x}"),
             Kind::ColorWeak if v == 0 => "關閉 (off)".into(),
             Kind::ColorWeak => format!("{} {} / 10", if v < 0 { "紅" } else { "綠" }, v.abs()),
             Kind::Range { max, .. } => format!("{v} / {max}"),
@@ -274,6 +360,11 @@ impl Control {
                         list.iter().map(|c| c.key).collect::<Vec<_>>().join(", ")
                     )
                 }),
+            Kind::Switch { on, off } => match text {
+                "on" => Ok(on),
+                "off" => Ok(off),
+                _ => Err("可用的值：on, off".into()),
+            },
             Kind::ColorWeak => {
                 let level = |s: &str| {
                     s.parse::<u8>()

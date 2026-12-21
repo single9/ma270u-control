@@ -9,9 +9,11 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::glib;
 
-use crate::controls::{self, Control, Kind, MUTED, UNMUTED};
+use crate::automation::{Rules, format_time, parse_time};
+use crate::controls::{self, Control, Kind};
 use crate::monitor::{Monitor, Values};
-use crate::profiles;
+use crate::windows::Windows;
+use crate::{config, profiles};
 
 const APP_ID: &str = "local.ma270u.Control";
 
@@ -133,6 +135,8 @@ struct Ui {
     toasts: adw::ToastOverlay,
     profile_page: adw::PreferencesPage,
     profile_group: RefCell<Option<adw::PreferencesGroup>>,
+    auto_page: adw::PreferencesPage,
+    auto_groups: RefCell<Vec<adw::PreferencesGroup>>,
     widgets: RefCell<HashMap<&'static str, Widget>>,
     /// 更新畫面時不可觸發寫入
     loading: Cell<bool>,
@@ -174,6 +178,8 @@ impl Ui {
             toasts,
             profile_page: adw::PreferencesPage::new(),
             profile_group: RefCell::default(),
+            auto_page: adw::PreferencesPage::new(),
+            auto_groups: RefCell::default(),
             widgets: RefCell::default(),
             loading: Cell::new(false),
             queue,
@@ -183,6 +189,9 @@ impl Ui {
             .add_titled(&ui.color_page(), Some("color"), "進階色彩");
         ui.stack
             .add_titled(&ui.profile_page, Some("profile"), "情境");
+        ui.stack.add_titled(&ui.auto_page, Some("auto"), "自動化");
+        ui.stack
+            .add_titled(&ui.system_page(), Some("system"), "系統");
         ui.refresh_profiles();
         ui.stack.set_sensitive(false);
 
@@ -293,6 +302,213 @@ impl Ui {
         page
     }
 
+    fn system_page(self: &Rc<Self>) -> adw::PreferencesPage {
+        let page = adw::PreferencesPage::new();
+        self.group(
+            &page,
+            "畫面",
+            "背光控制只在 HDR 模式下有作用",
+            &["ama", "rgb-range", "backlight"],
+        );
+        self.group(&page, "輸入源", "", &["input-auto", "input-scan"]);
+        self.group(
+            &page,
+            "USB-C 與充電",
+            "",
+            &["usbc-config", "usbc-awake", "charging"],
+        );
+        self.group(&page, "其他", "", &["led", "res-notice", "language"]);
+        page
+    }
+
+    /// 修改自動化規則並重新顯示。
+    fn edit_rules(self: &Rc<Self>, edit: impl FnOnce(&mut Rules)) {
+        let result = Rules::load().and_then(|mut rules| {
+            edit(&mut rules);
+            rules.save()
+        });
+        if let Err(e) = result {
+            self.toast(&e);
+        }
+        self.refresh_auto();
+    }
+
+    /// 一筆規則，附刪除按鈕。
+    fn rule_row(
+        self: &Rc<Self>,
+        title: &str,
+        subtitle: &str,
+        delete: impl Fn(&mut Rules) + 'static,
+    ) -> adw::ActionRow {
+        let row = adw::ActionRow::builder()
+            .title(glib::markup_escape_text(title))
+            .subtitle(glib::markup_escape_text(subtitle))
+            .build();
+        let button = gtk::Button::builder()
+            .label("刪除")
+            .valign(gtk::Align::Center)
+            .build();
+        button.add_css_class("flat");
+        let ui = Rc::downgrade(self);
+        button.connect_clicked(move |_| {
+            if let Some(ui) = ui.upgrade() {
+                ui.edit_rules(&delete);
+            }
+        });
+        row.add_suffix(&button);
+        row
+    }
+
+    fn daemon_group(self: &Rc<Self>) -> adw::PreferencesGroup {
+        let group = adw::PreferencesGroup::builder()
+            .title("背景程式")
+            .description("自動切換需要背景程式執行；它會在系統匣顯示圖示，滾輪可調整亮度")
+            .build();
+        let running = adw::SwitchRow::builder()
+            .title("執行背景程式")
+            .active(config::daemon_pid().is_some())
+            .build();
+        let ui = Rc::downgrade(self);
+        running.connect_active_notify(move |r| {
+            let on = r.is_active();
+            if on == config::daemon_pid().is_some() {
+                return;
+            }
+            if on {
+                if let (Err(e), Some(ui)) = (config::launch(&["tray"]), ui.upgrade()) {
+                    ui.toast(&e);
+                }
+            } else {
+                config::stop_daemon();
+            }
+            // 等它啟動或結束後，讓開關反映實際狀態
+            let (r, ui) = (r.clone(), ui.clone());
+            glib::timeout_add_local_once(Duration::from_millis(1500), move || {
+                let actual = config::daemon_pid().is_some();
+                if actual != on
+                    && let Some(ui) = ui.upgrade()
+                {
+                    ui.toast(if on {
+                        "背景程式無法啟動"
+                    } else {
+                        "背景程式沒有結束"
+                    });
+                }
+                r.set_active(actual);
+            });
+        });
+        let autostart = adw::SwitchRow::builder()
+            .title("登入時自動啟動")
+            .active(config::autostart_enabled())
+            .build();
+        let ui = Rc::downgrade(self);
+        autostart.connect_active_notify(move |r| {
+            if let (Err(e), Some(ui)) = (config::set_autostart(r.is_active()), ui.upgrade()) {
+                ui.toast(&e);
+            }
+        });
+        group.add(&running);
+        group.add(&autostart);
+        group
+    }
+
+    fn schedule_group(self: &Rc<Self>, rules: &Rules) -> adw::PreferencesGroup {
+        let group = adw::PreferencesGroup::builder()
+            .title("定時切換情境")
+            .description("時間到時套用一次，之後仍可手動調整")
+            .build();
+        for slot in &rules.schedule {
+            let minute = slot.minute;
+            group.add(
+                &self.rule_row(&format_time(minute), &slot.profile, move |r| {
+                    r.schedule.retain(|s| s.minute != minute)
+                }),
+            );
+        }
+        let names: Vec<String> = profiles::load()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        let row = adw::ActionRow::builder().title("新增").build();
+        if names.is_empty() {
+            row.set_subtitle("請先在「情境」分頁儲存情境");
+        } else {
+            let time = gtk::Entry::builder()
+                .placeholder_text("22:00")
+                .width_chars(6)
+                .max_width_chars(6)
+                .valign(gtk::Align::Center)
+                .build();
+            let menu = drop_down(&names.iter().map(String::as_str).collect::<Vec<_>>());
+            let ui = Rc::downgrade(self);
+            let entry = time.clone();
+            add_suffixes(&row, &time, menu, move |i| {
+                let (Some(ui), Some(name)) = (ui.upgrade(), names.get(i)) else {
+                    return;
+                };
+                match parse_time(entry.text().trim()) {
+                    Some(minute) => ui.edit_rules(|r| r.set_slot(minute, name)),
+                    None => ui.toast("時間格式是 22:00"),
+                }
+            });
+        }
+        group.add(&row);
+        group
+    }
+
+    fn app_group(self: &Rc<Self>, rules: &Rules) -> adw::PreferencesGroup {
+        let group = adw::PreferencesGroup::builder()
+            .title("依使用中的程式切換色彩模式")
+            .description("離開該程式後會切回原本的模式；清單只列出開啟中的程式")
+            .build();
+        let mode = controls::get("mode");
+        for app in &rules.apps {
+            let class = app.class.clone();
+            group.add(
+                &self.rule_row(&app.class, &mode.describe(app.mode), move |r| {
+                    r.apps.retain(|a| a.class != class)
+                }),
+            );
+        }
+        let row = adw::ActionRow::builder().title("新增").build();
+        match (Windows::connect(), &mode.kind) {
+            (Ok(windows), Kind::Choice(modes)) => {
+                let mut classes = windows.open_classes();
+                classes.retain(|c| c != APP_ID);
+                let labels: Vec<_> = classes.iter().map(String::as_str).collect();
+                let app = drop_down(&labels);
+                let picked = app.clone();
+                let menu = drop_down(&modes.iter().map(|m| m.label).collect::<Vec<_>>());
+                let ui = Rc::downgrade(self);
+                add_suffixes(&row, &app, menu, move |i| {
+                    let class = classes.get(picked.selected() as usize);
+                    if let (Some(ui), Some(class), Some(m)) = (ui.upgrade(), class, modes.get(i)) {
+                        ui.edit_rules(|r| r.set_app(class, m.value));
+                    }
+                });
+            }
+            _ => row.set_subtitle("只有在 X11 桌面才能偵測使用中的程式"),
+        }
+        group.add(&row);
+        group
+    }
+
+    fn refresh_auto(self: &Rc<Self>) {
+        for old in self.auto_groups.take() {
+            self.auto_page.remove(&old);
+        }
+        let mut groups = vec![self.daemon_group()];
+        match Rules::load() {
+            Ok(rules) => groups.extend([self.schedule_group(&rules), self.app_group(&rules)]),
+            Err(e) => self.toast(&e),
+        }
+        for group in &groups {
+            self.auto_page.add(group);
+        }
+        self.auto_groups.replace(groups);
+    }
+
     fn changed(&self, c: &Control, value: i32) {
         if !self.loading.get() {
             self.queue.write(c.name, value);
@@ -302,11 +518,11 @@ impl Ui {
     fn row(self: &Rc<Self>, c: &'static Control) -> gtk::Widget {
         let ui = Rc::downgrade(self);
         let (row, widget) = match c.kind {
-            Kind::Choice(_) if c.name == "mute" => {
+            Kind::Switch { on, off } => {
                 let row = adw::SwitchRow::builder().title(c.label).build();
                 row.connect_active_notify(move |r| {
                     if let Some(ui) = ui.upgrade() {
-                        ui.changed(c, if r.is_active() { MUTED } else { UNMUTED });
+                        ui.changed(c, if r.is_active() { on } else { off });
                     }
                 });
                 (row.clone().upcast(), Widget::Switch(row))
@@ -399,7 +615,7 @@ impl Ui {
             let Some(value) = value else { continue };
             match (widget, kind) {
                 (Widget::Scale(w), _) => w.set_value(value.into()),
-                (Widget::Switch(w), _) => w.set_active(value == MUTED),
+                (Widget::Switch(w), Kind::Switch { on, .. }) => w.set_active(value == *on),
                 (Widget::Combo(w), Kind::Choice(list)) => {
                     let index = list
                         .iter()
@@ -407,7 +623,7 @@ impl Ui {
                         .map_or(0, |i| i + 1);
                     w.set_selected(index as u32);
                 }
-                (Widget::Combo(_), _) => {}
+                (Widget::Combo(_) | Widget::Switch(_), _) => {}
             }
         }
         self.loading.set(false);
@@ -468,7 +684,32 @@ impl Ui {
         }
         self.profile_page.add(&group);
         self.profile_group.replace(Some(group));
+        // 定時的選單列出所有情境
+        self.refresh_auto();
     }
+}
+
+fn drop_down(labels: &[&str]) -> gtk::DropDown {
+    let menu = gtk::DropDown::from_strings(labels);
+    menu.set_valign(gtk::Align::Center);
+    menu
+}
+
+/// 在「新增」列放入：第一個欄位、選單、按鈕。按下時傳入選單的選取位置。
+fn add_suffixes(
+    row: &adw::ActionRow,
+    first: &impl IsA<gtk::Widget>,
+    menu: gtk::DropDown,
+    add: impl Fn(usize) + 'static,
+) {
+    let button = gtk::Button::builder()
+        .label("新增")
+        .valign(gtk::Align::Center)
+        .build();
+    row.add_suffix(first);
+    row.add_suffix(&menu);
+    row.add_suffix(&button);
+    button.connect_clicked(move |_| add(menu.selected() as usize));
 }
 
 pub fn run() -> ExitCode {
@@ -552,5 +793,21 @@ mod tests {
             panic!()
         };
         assert_ne!(contrast.value(), 60.0, "重新讀取後應回到螢幕的實際值");
+
+        // 自動化分頁：設定檔裡的規則要能新增與刪除
+        ui.edit_rules(|r| r.set_slot(1, "測試"));
+        assert!(
+            Rules::load()
+                .unwrap()
+                .schedule
+                .iter()
+                .any(|s| s.minute == 1)
+        );
+        ui.edit_rules(|r| r.schedule.retain(|s| s.minute != 1));
+        assert_eq!(ui.auto_groups.borrow().len(), 3);
+        if let Some(page) = std::env::var_os("MA270U_SHOW_PAGE") {
+            ui.stack.set_visible_child_name(page.to_str().unwrap());
+            spin(6000);
+        }
     }
 }
