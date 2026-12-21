@@ -1,4 +1,4 @@
-//! 直接透過 `/dev/i2c-*` 收發 DDC/CI 封包，不需要 `ddcutil`。
+//! Send and receive DDC/CI packets directly over `/dev/i2c-*`, without `ddcutil`.
 
 use std::fs::{self, File};
 use std::io;
@@ -17,7 +17,7 @@ const EDID_ADDR: u16 = 0x50;
 const EDID_HEADER: [u8; 8] = [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0];
 const RETRIES: u64 = 8;
 
-/// 螢幕對讀取的回應。
+/// The monitor's reply to a read.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Reply {
     Value(u16),
@@ -29,14 +29,14 @@ fn checksum(seed: u8, bytes: &[u8]) -> u8 {
 }
 
 fn packet<const N: usize>(payload: [u8; N]) -> Vec<u8> {
-    // DDC/CI 的長度欄位只有 7 位元；這裡的內容最多 4 個位元組
+    // The DDC/CI length field has only 7 bits; the payload here is at most 4 bytes
     let mut packet = vec![0x51, 0x80 | N as u8];
     packet.extend(payload);
     packet.push(checksum(0x6E, &packet));
     packet
 }
 
-/// 解析讀取回應；雜訊、空回應或檢查碼錯誤都回傳 `None`，由呼叫端重試。
+/// Parse a read reply; noise, empty replies and bad checksums return `None` for the caller to retry.
 fn parse_reply(code: u8, reply: &[u8; 11]) -> Option<Reply> {
     let [0x6E, 0x88, 0x02, result, replied_code, _, _, _, hi, lo, sum] = *reply else {
         return None;
@@ -52,7 +52,7 @@ fn parse_reply(code: u8, reply: &[u8; 11]) -> Option<Reply> {
     }
 }
 
-/// 從 EDID 的描述區塊取出螢幕名稱。
+/// Extract the monitor name from the EDID descriptor blocks.
 fn edid_name(edid: &[u8]) -> Option<String> {
     if !edid.starts_with(&EDID_HEADER) {
         return None;
@@ -63,11 +63,11 @@ fn edid_name(edid: &[u8]) -> Option<String> {
         .map(|name| String::from_utf8_lossy(name).trim().to_string())
 }
 
-/// 收發 VCP 碼的介面，測試時以假的實作取代。
+/// Interface for reading and writing VCP codes, replaced by a fake in tests.
 pub trait VcpBus {
-    /// 讀取一個 VCP 碼。
+    /// Read a VCP code.
     fn get(&mut self, code: u8) -> io::Result<Reply>;
-    /// 寫入一個 VCP 碼。
+    /// Write a VCP code.
     fn set(&mut self, code: u8, value: u16) -> io::Result<()>;
 }
 
@@ -81,10 +81,10 @@ impl VcpBus for Bus {
     }
 }
 
-/// 一台螢幕的 DDC/CI 通道。
+/// DDC/CI channel to one monitor.
 pub struct Bus {
     i2c: LinuxI2CBus,
-    /// 同一裝置的另一個開啟檔案，只用來上鎖
+    /// Another open file of the same device, used only for locking
     lock: File,
 }
 
@@ -108,7 +108,7 @@ impl Bus {
         Ok(())
     }
 
-    /// 避免與其他 DDC 程式 (包含 `ddcutil`) 交錯收發。
+    /// to avoid interleaving with other DDC programs (including `ddcutil`).
     fn locked<T>(&mut self, action: impl FnOnce(&mut Self) -> io::Result<T>) -> io::Result<T> {
         self.lock.lock()?;
         let result = action(self);
@@ -124,7 +124,7 @@ impl Bus {
         Ok(parse_reply(code, &buf))
     }
 
-    /// 讀取一個 VCP 碼，雜訊會自動重試。
+    /// Read a VCP code, retrying automatically on noise.
     pub fn get(&mut self, code: u8) -> io::Result<Reply> {
         self.locked(|bus| {
             let mut last = io::Error::other(tr("The monitor did not respond correctly"));
@@ -140,7 +140,7 @@ impl Bus {
         })
     }
 
-    /// 寫入一個 VCP 碼；螢幕不會回報是否接受，需要另外讀回確認。
+    /// Write a VCP code; the monitor does not report acceptance, so read it back to confirm.
     pub fn set(&mut self, code: u8, value: u16) -> io::Result<()> {
         let [hi, lo] = value.to_be_bytes();
         let request = packet([0x03, code, hi, lo]);
@@ -167,13 +167,13 @@ impl Bus {
     }
 
     fn is_model(&mut self, model: &str) -> bool {
-        // 沒有接螢幕的接孔讀不到 EDID，是正常情況
+        // It is normal for a port without a monitor to have no readable EDID
         let name = self.read_edid().ok().and_then(|edid| edid_name(&edid));
         name.is_some_and(|name| name.split_whitespace().any(|word| word == model))
     }
 }
 
-/// 只碰顯示卡的 I2C 匯流排，不去探測主機板上的其他裝置。
+/// Touch only graphics card I2C buses, never probing other devices on the motherboard.
 fn is_display_bus(sys: &Path) -> bool {
     let Ok(real) = fs::canonicalize(sys) else {
         return false;
@@ -183,7 +183,7 @@ fn is_display_bus(sys: &Path) -> bool {
         .is_some_and(|class| class.starts_with("0x03"))
 }
 
-/// 顯示卡的 I2C 裝置檔，依編號排序。
+/// I2C device files of graphics cards, sorted by number.
 fn display_buses() -> Result<Vec<PathBuf>> {
     let mut numbers: Vec<u32> = fs::read_dir("/sys/bus/i2c/devices")
         .context(tr("Failed to list I2C devices"))?
@@ -205,7 +205,7 @@ fn display_buses() -> Result<Vec<PathBuf>> {
         .collect())
 }
 
-/// 尋找指定型號的螢幕。
+/// Find a monitor of the given model.
 pub fn find(model: &str) -> Result<Bus> {
     let mut is_denied = false;
     let mut is_missing = true;
@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn request_checksum() {
-        // DDC/CI 規格中讀取亮度的標準封包
+        // Standard DDC/CI packet for reading brightness
         assert_eq!(packet([0x01, 0x10]), [0x51, 0x82, 0x01, 0x10, 0xAC]);
     }
 
@@ -269,15 +269,15 @@ mod tests {
         assert_eq!(
             parse_reply(0x10, &reply(0, 0x12, 50)),
             None,
-            "別的 VCP 碼的回應"
+            "reply for another VCP code"
         );
         let mut bad = reply(0, 0x10, 50);
         bad[9] ^= 1;
-        assert_eq!(parse_reply(0x10, &bad), None, "檢查碼錯誤");
+        assert_eq!(parse_reply(0x10, &bad), None, "bad checksum");
         assert_eq!(
             parse_reply(0x10, &[0x6E, 0x80, 0xBE, 0, 0, 0, 0, 0, 0, 0, 0]),
             None,
-            "空回應"
+            "empty reply"
         );
     }
 
@@ -288,8 +288,8 @@ mod tests {
         e[72..77].copy_from_slice(&[0, 0, 0, 0xFC, 0]);
         e[77..90].copy_from_slice(b"BenQ MA270U\n ");
         assert_eq!(edid_name(&e).as_deref(), Some("BenQ MA270U"));
-        assert_eq!(edid_name(&[0; 128]), None, "沒有 EDID 標頭");
-        assert_eq!(edid_name(&e[..100]), None, "資料不完整");
+        assert_eq!(edid_name(&[0; 128]), None, "no EDID header");
+        assert_eq!(edid_name(&e[..100]), None, "incomplete data");
         assert_eq!(edid_name(&[]), None);
     }
 }

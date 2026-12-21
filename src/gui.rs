@@ -1,4 +1,4 @@
-//! GTK 圖形介面；讀寫螢幕都在背景執行緒進行。
+//! GTK GUI; all monitor reads and writes happen on the background thread.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -38,7 +38,7 @@ struct Ui {
     auto_groups: RefCell<Vec<adw::PreferencesGroup>>,
     widgets: RefCell<HashMap<&'static str, Widget>>,
     spinner: gtk::Spinner,
-    /// 更新畫面時不可觸發寫入
+    /// Updating the widgets must not trigger writes
     is_loading: Cell<bool>,
     queue: Arc<Queue>,
 }
@@ -88,7 +88,7 @@ impl Ui {
         self.refresh_profiles();
     }
 
-    /// 讀到螢幕設定之前不開放操作。
+    /// Controls stay disabled until the monitor settings have been read.
     fn start_worker(self: &Rc<Self>) {
         self.stack.set_sensitive(false);
         let weak = Rc::downgrade(self);
@@ -220,7 +220,7 @@ impl Ui {
         page
     }
 
-    /// 應用程式本身的設定；不放進 `widgets`，和螢幕的 VCP 碼無關。
+    /// Settings of the application itself; not in `widgets` since they have no VCP code.
     fn interface_group(self: &Rc<Self>) -> adw::PreferencesGroup {
         const CHOICES: [Language; 3] = [Language::Auto, Language::En, Language::ZhTw];
         let labels = [tr("System Default"), "English", "繁體中文"];
@@ -231,7 +231,7 @@ impl Ui {
         let saved = config::language().unwrap_or_default();
         let index = CHOICES.iter().position(|lang| *lang == saved);
         row.set_selected(index.unwrap_or_default() as u32);
-        // 選好目前的值之後才連接，只有使用者的變更會觸發
+        // Connect only after the current value is selected, so only user changes trigger it
         let ui = Rc::downgrade(self);
         row.connect_selected_notify(move |row| {
             let lang = CHOICES.get(row.selected() as usize);
@@ -253,7 +253,7 @@ impl Ui {
         }
     }
 
-    /// 修改自動化規則並重新顯示。
+    /// Edit the automation rules and redisplay them.
     fn edit_rules(self: &Rc<Self>, edit: impl FnOnce(&mut Rules)) {
         let result = Rules::load().and_then(|mut rules| {
             edit(&mut rules);
@@ -265,7 +265,7 @@ impl Ui {
         self.refresh_auto();
     }
 
-    /// 一筆規則，附刪除按鈕。
+    /// A rule with a delete button.
     fn rule_row(
         self: &Rc<Self>,
         title: &str,
@@ -331,7 +331,7 @@ impl Ui {
         if let Err(e) = result {
             self.show_error(&e);
         }
-        // 等它啟動或結束後，讓開關反映實際狀態
+        // Once it has started or exited, make the switch reflect the actual state
         let (row, ui) = (row.clone(), Rc::downgrade(self));
         glib::timeout_add_local_once(Duration::from_millis(1500), move || {
             let is_running = config::is_daemon_running();
@@ -362,7 +362,7 @@ impl Ui {
             };
             group.add(&self.rule_row(&format_time(minute), &slot.profile, delete));
         }
-        // 檔案有問題時「情境」分頁已經顯示錯誤
+        // If the file is broken, the "Profiles" tab already shows the error
         group.add(&self.new_slot_row(profiles::names().unwrap_or_default()));
         group
     }
@@ -489,7 +489,7 @@ impl Ui {
         control: &'static Control,
         list: &'static [Choice],
     ) -> (gtk::Widget, Widget) {
-        // ComboRow 一定會選一項，所以第一項保留給「未知」
+        // A ComboRow always selects something, so the first item is reserved for "unknown"
         let labels: Vec<_> = iter::once("—")
             .chain(list.iter().map(Choice::display_label))
             .collect();
@@ -534,7 +534,7 @@ impl Ui {
         (row.upcast(), Widget::Scale(scale))
     }
 
-    /// 切到沒有訊號的輸入源會看不到畫面，先確認。
+    /// Switching to an input with no signal blanks the screen, so confirm first.
     fn confirm_input(self: &Rc<Self>, c: &'static Control, value: i32) {
         let dialog = adw::AlertDialog::new(
             Some(tr("Switch input source?")),
@@ -608,7 +608,7 @@ impl Ui {
         }
         self.profile_page.add(&group);
         self.profile_group.replace(Some(group));
-        // 定時的選單列出所有情境
+        // The scheduling menu lists all profiles
         self.refresh_auto();
     }
 
@@ -658,7 +658,7 @@ fn button(label: &str) -> gtk::Button {
         .build()
 }
 
-/// 標題列、分頁切換與內容。
+/// Header bar, tab switcher and content.
 fn frame(
     queue: &Arc<Queue>,
     spinner: &gtk::Spinner,
@@ -692,7 +692,7 @@ fn drop_down(labels: &[&str]) -> gtk::DropDown {
     menu
 }
 
-/// 在「新增」列放入：第一個欄位、選單、按鈕。按下時傳入選單的選取位置。
+/// Fill an "add" row with the first field, a menu and a button. The menu selection is passed on click.
 fn add_suffixes(
     row: &adw::ActionRow,
     first: &impl IsA<gtk::Widget>,
@@ -706,12 +706,12 @@ fn add_suffixes(
     action.connect_clicked(move |_| add(menu.selected() as usize));
 }
 
-/// 開啟視窗；已經開啟時把它帶到最前面。
+/// Open the window; bring it to the front if it is already open.
 pub fn run() -> ExitCode {
-    // 視窗類別 (WM_CLASS) 取自程式名稱，用來辨識自己的視窗
+    // The window class (WM_CLASS) comes from the program name and identifies our own window
     glib::set_prgname(Some(APP_ID));
     let app = adw::Application::builder().application_id(APP_ID).build();
-    // 視窗存在期間要有人持有 Ui，各個 callback 只拿弱參考
+    // Something must own Ui while the window exists; callbacks only hold weak references
     let current: Rc<RefCell<Option<Rc<Ui>>>> = Rc::default();
     app.connect_activate(move |app| {
         if let Some(window) = app.active_window() {
@@ -737,14 +737,14 @@ mod tests {
 
     use super::*;
 
-    /// 需要桌面環境與螢幕，所以預設略過：
+    /// Needs a desktop session and a monitor, so it is skipped by default:
     /// `MA270U_DRY_RUN=1 cargo test gui_flow -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn gui_flow() {
         assert!(
             std::env::var_os("MA270U_DRY_RUN").is_some(),
-            "必須用模擬模式執行"
+            "must run in dry-run mode"
         );
         adw::init().unwrap();
         let app = adw::Application::builder()
@@ -754,11 +754,11 @@ mod tests {
         app.register(gtk::gio::Cancellable::NONE).unwrap();
         let ui = Ui::build(&app);
         ui.window.present();
-        wait_until("讀到螢幕設定", || ui.stack.is_sensitive());
-        assert!(!ui.queue.has_pending(), "載入時不可觸發寫入");
+        wait_until("monitor settings loaded", || ui.stack.is_sensitive());
+        assert!(!ui.queue.has_pending(), "loading must not trigger writes");
         check_writes(&ui);
 
-        // 自動化分頁：設定檔裡的規則要能新增與刪除
+        // Automation tab: rules from the config file can be added and removed
         ui.edit_rules(|r| r.set_slot(1, "測試"));
         assert!(
             Rules::load()
@@ -773,38 +773,38 @@ mod tests {
         assert_eq!(ui.auto_groups.borrow().len(), 3);
         if let Some(page) = std::env::var_os("MA270U_SHOW_PAGE") {
             ui.stack.set_visible_child_name(page.to_str().unwrap());
-            // 只供截圖，不影響測試結果
+            // Only for screenshots, does not affect the test result
             let end = Instant::now() + Duration::from_secs(6);
-            wait_until("截圖時間結束", || Instant::now() > end);
+            wait_until("screenshot time over", || Instant::now() > end);
         }
     }
 
-    /// 處理介面事件直到條件成立；逾時則測試失敗。
+    /// Handle UI events until the condition holds; fail the test on timeout.
     fn wait_until(what: &str, is_done: impl Fn() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(20);
         while !is_done() {
-            assert!(Instant::now() < deadline, "等不到：{what}");
+            assert!(Instant::now() < deadline, "timed out waiting for: {what}");
             glib::MainContext::default().iteration(false);
             thread::sleep(Duration::from_millis(2));
         }
     }
 
     fn check_writes(ui: &Rc<Ui>) {
-        println!("-- 以下應依序為對比 (最後是 60)、色溫 5、靜音切換");
+        println!("-- expected in order: contrast (ending at 60), color temperature 5, mute toggle");
         let (contrast, temp, mute) = {
             let widgets = ui.widgets.borrow();
             match (&widgets["contrast"], &widgets["temp"], &widgets["mute"]) {
                 (Widget::Scale(contrast), Widget::Combo(temp), Widget::Switch(mute)) => {
                     (contrast.clone(), temp.clone(), mute.clone())
                 }
-                _ => panic!("元件型態不符"),
+                _ => panic!("widget type mismatch"),
             }
         };
         let original = contrast.value();
         (51..=60).for_each(|value| contrast.set_value(value.into()));
         temp.set_selected(2);
         mute.set_active(!mute.is_active());
-        // 模擬模式沒有真的寫入，色溫觸發重新讀取後應回到螢幕的實際值
-        wait_until("重新讀取", || contrast.value() == original);
+        // Dry-run mode writes nothing, so the reload triggered by color temperature restores the real value
+        wait_until("reload", || contrast.value() == original);
     }
 }

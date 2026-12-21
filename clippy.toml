@@ -1,4 +1,4 @@
-# 測試以 panic 表示失敗，所以放行。
+# Tests report failure by panicking, so these are allowed.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true

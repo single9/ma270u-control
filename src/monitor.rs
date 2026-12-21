@@ -1,4 +1,4 @@
-//! 以項目名稱讀寫螢幕，負責白名單檢查與寫入後驗證。
+//! Read and write the monitor by control name, with allow-list checks and verification after writes.
 
 use std::collections::BTreeMap;
 use std::iter;
@@ -11,10 +11,10 @@ use crate::controls::{self, CONTROLS, Control, HDR, PROFILE_KEYS, QUICK_KEYS};
 use crate::ddc::{self, Bus, Reply, VcpBus};
 use crate::i18n::{tf, tr};
 
-/// 項目名稱對應的值。
+/// Value for each control name.
 pub type Values = BTreeMap<String, i32>;
 
-/// 寫入後確認結果的時間安排 (毫秒)。
+/// Timing for confirming the result of a write (milliseconds).
 struct Timing {
     settle: u64,
     limit: u64,
@@ -23,8 +23,8 @@ struct Timing {
 
 impl Timing {
     fn of(control: &Control) -> Self {
-        // 切換縮放後螢幕很快就回報新值，但接著會忙碌約 2 秒並丟棄寫入，
-        // 所以要先等過這段時間；切換模式也需要較久才會生效。
+        // After a scaling change the monitor reports the new value quickly, but then stays busy for about 2 s
+        // and drops writes, so wait that out first; mode changes also take longer to apply.
         let (settle, limit, step) = match control.name {
             "scale" => (3000, 5000, 500),
             "mode" => (0, 2500, 400),
@@ -38,7 +38,7 @@ impl Timing {
     }
 }
 
-/// 連續兩次讀到相同的值才採用，避免把偶發的誤讀當真。
+/// Accept a value only after two identical reads in a row, so a stray misread is not trusted.
 fn read_stable(mut read: impl FnMut() -> Result<Values>) -> Result<Values> {
     let mut last = read()?;
     for _ in 0..4 {
@@ -53,17 +53,17 @@ fn read_stable(mut read: impl FnMut() -> Result<Values>) -> Result<Values> {
     ))
 }
 
-/// 已連線的 MA270U。
+/// A connected MA270U.
 pub struct Monitor<B = Bus> {
     bus: B,
-    /// 設定 `MA270U_DRY_RUN` 時只印出、不寫入螢幕
+    /// When `MA270U_DRY_RUN` is set, only print and do not write to the monitor
     is_dry_run: bool,
-    /// 等待螢幕生效的方式；測試時改為不等待
+    /// How to wait for the monitor to apply a change; tests replace it with no waiting
     pause: fn(Duration),
 }
 
 impl Monitor<Bus> {
-    /// 尋找並連線到螢幕。
+    /// Find and connect to the monitor.
     pub fn open() -> Result<Self> {
         Ok(Self {
             bus: ddc::find("MA270U")?,
@@ -74,7 +74,7 @@ impl Monitor<Bus> {
 }
 
 impl<B: VcpBus> Monitor<B> {
-    /// 目前模式不支援的項目回傳 `None`。
+    /// Returns `None` for controls the current mode does not support.
     pub fn read(&mut self, control: &Control) -> Result<Option<i32>> {
         let reply = self.bus.get(control.code).with_context(|| {
             tf(
@@ -98,23 +98,23 @@ impl<B: VcpBus> Monitor<B> {
         Ok(values)
     }
 
-    /// 讀取要存成情境的值。
+    /// Read the values to be saved in a profile.
     pub fn capture(&mut self) -> Result<Values> {
         read_stable(|| self.read_many(PROFILE_KEYS.iter().map(|name| controls::get(name))))
     }
 
-    /// 讀取目前模式支援的所有項目。
+    /// Read every control the current mode supports.
     pub fn read_all(&mut self) -> Result<Values> {
         self.read_many(CONTROLS)
     }
 
-    /// 只讀取小面板上的項目，比讀取全部快得多。
+    /// Read only the controls on the small panel, much faster than reading everything.
     pub fn read_quick(&mut self) -> Result<Values> {
         let names = iter::once(&"mode").chain(QUICK_KEYS);
         self.read_many(names.map(|name| controls::get(name)))
     }
 
-    /// 寫入並讀回確認；螢幕沒有接受時回傳錯誤。
+    /// Write and read back to confirm; fails if the monitor did not accept the value.
     pub fn write(&mut self, control: &Control, value: i32) -> Result<()> {
         let Some(raw) = control.encode(value) else {
             let args = [
@@ -164,7 +164,7 @@ impl<B: VcpBus> Monitor<B> {
         bail!(tf(template, &args))
     }
 
-    /// 套用情境。
+    /// Apply a profile.
     pub fn apply(&mut self, values: &Values) -> Result<()> {
         for name in PROFILE_KEYS {
             let Some(&value) = values.get(*name) else {
@@ -172,7 +172,7 @@ impl<B: VcpBus> Monitor<B> {
             };
             let control = controls::get(name);
             let is_mode = control.name == "mode";
-            // 已在同一模式就不重寫，避免畫面閃動
+            // Do not rewrite the current mode, to avoid flicker
             if is_mode && self.read(control)? == Some(value) {
                 continue;
             }
@@ -192,10 +192,10 @@ mod tests {
 
     use super::*;
 
-    /// 假的螢幕：先依序回應 `script`，沒有腳本時回報最後寫入的值。
+    /// Fake monitor: answers from `script` first, then reports the last written value.
     #[derive(Default)]
     struct MockBus {
-        /// `None` 代表讀取失敗；最後一筆會一直重複
+        /// `None` means a failed read; the last entry repeats forever
         script: VecDeque<Option<Reply>>,
         registers: BTreeMap<u8, u16>,
         reads: usize,
@@ -211,7 +211,7 @@ mod tests {
                 self.script.front().copied()
             };
             match scripted {
-                Some(reply) => reply.ok_or_else(|| io::Error::other("匯流排錯誤")),
+                Some(reply) => reply.ok_or_else(|| io::Error::other("bus error")),
                 None => Ok(self
                     .registers
                     .get(&code)
@@ -260,7 +260,7 @@ mod tests {
             "Failed to read {label}",
             &[("label", brightness.display_label())],
         );
-        assert_eq!(format!("{error:#}"), format!("{context}: 匯流排錯誤"));
+        assert_eq!(format!("{error:#}"), format!("{context}: bus error"));
     }
 
     #[test]
@@ -317,7 +317,7 @@ mod tests {
     fn write_reports_readback_error() {
         let mut monitor = scripted(&[None]);
         let error = error_text(monitor.write(controls::get("brightness"), 30));
-        assert!(error.contains("匯流排錯誤"), "{error}");
+        assert!(error.contains("bus error"), "{error}");
     }
 
     #[test]
@@ -350,7 +350,7 @@ mod tests {
     fn feed(readings: &[i32]) -> Result<Values> {
         let mut readings = readings.iter();
         read_stable(|| {
-            let value = readings.next().context("螢幕離線")?;
+            let value = readings.next().context("monitor offline")?;
             Ok(Values::from([("brightness".into(), *value)]))
         })
     }
@@ -359,7 +359,10 @@ mod tests {
     fn stable_reading_needs_two_equal_results() {
         assert_eq!(feed(&[5, 5]).unwrap()["brightness"], 5);
         assert_eq!(feed(&[100, 51, 51]).unwrap()["brightness"], 51);
-        assert!(feed(&[1, 2, 3, 4, 5, 5]).is_err(), "一直變動時要放棄");
-        assert!(feed(&[1]).is_err(), "讀取失敗要回報");
+        assert!(
+            feed(&[1, 2, 3, 4, 5, 5]).is_err(),
+            "must give up if the value keeps changing"
+        );
+        assert!(feed(&[1]).is_err(), "a failed read must be reported");
     }
 }

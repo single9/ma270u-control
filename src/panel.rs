@@ -1,4 +1,4 @@
-//! `ma270u panel`：在游標旁開啟的小面板，集中系統匣常用的操作。
+//! `ma270u panel`: a small panel opened next to the pointer with the common tray actions.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,7 +25,7 @@ struct Panel {
     current_mode: Cell<Option<i32>>,
     status: gtk::Label,
     spinner: gtk::Spinner,
-    /// 更新畫面時不可觸發寫入
+    /// Updating the widgets must not trigger writes
     is_loading: Cell<bool>,
     queue: Arc<Queue>,
 }
@@ -102,7 +102,7 @@ impl Panel {
         grid
     }
 
-    /// 忙碌指示疊在右側，「更多設定」維持置中。
+    /// The busy indicator overlays the right side so that "More Settings" stays centered.
     fn bottom_row(self: &Rc<Self>) -> gtk::Overlay {
         let row = gtk::Overlay::builder()
             .child(&self.settings_button())
@@ -137,7 +137,7 @@ impl Panel {
             .into_iter()
             .map(|(name, values)| self.profile_button(&name, values))
             .collect();
-        // 情境很多時改用捲動，避免面板高過螢幕
+        // Scroll when there are many profiles so the panel does not grow taller than the screen
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
@@ -195,7 +195,7 @@ impl Panel {
             let (mode, panel) = (*mode, Rc::downgrade(self));
             button.connect_clicked(move |_| {
                 let Some(panel) = panel.upgrade() else { return };
-                // 已在同一模式就不重寫，避免畫面閃動
+                // Do not rewrite the current mode, to avoid flicker
                 if panel.current_mode.get() != Some(mode) {
                     panel.status.set_visible(false);
                     panel.queue.write("mode", mode);
@@ -216,7 +216,7 @@ impl Panel {
         }
     }
 
-    /// 按 Esc 或點選其他地方就關閉。
+    /// Close on Esc or a click elsewhere.
     fn connect_close(self: &Rc<Self>) {
         let keys = gtk::EventControllerKey::new();
         let window = self.window.downgrade();
@@ -234,7 +234,7 @@ impl Panel {
                 window.close();
             }
         });
-        // 先隱藏，等最後的值寫入螢幕後才真正結束程式
+        // Hide first, and quit only after the last value has been written to the monitor
         let queue = self.queue.clone();
         self.window.connect_close_request(move |window| {
             window.set_visible(false);
@@ -297,10 +297,10 @@ impl Panel {
         self.status.set_visible(true);
     }
 
-    /// 移到游標旁才顯示，避免先在別處閃一下。
+    /// Show only after moving next to the pointer, to avoid flashing somewhere else first.
     fn present(&self) {
         let Ok(windows) = Windows::connect() else {
-            // Wayland 不允許程式決定視窗位置
+            // Wayland does not let applications choose their window position
             self.window.present();
             return;
         };
@@ -331,7 +331,7 @@ fn heading(text: &str) -> gtk::Label {
     label
 }
 
-/// 每列三個、寬度相同的按鈕。
+/// Buttons of equal width, three per row.
 fn button_grid<'a, W: IsA<gtk::Widget>>(buttons: impl IntoIterator<Item = &'a W>) -> gtk::Grid {
     let grid = gtk::Grid::builder()
         .column_homogeneous(true)
@@ -344,7 +344,7 @@ fn button_grid<'a, W: IsA<gtk::Widget>>(buttons: impl IntoIterator<Item = &'a W>
     grid
 }
 
-/// 色彩模式的單選按鈕；讀到目前模式之前不能操作。
+/// Radio buttons for color modes; disabled until the current mode has been read.
 fn mode_buttons() -> Vec<(i32, gtk::ToggleButton)> {
     let mut buttons: Vec<(i32, gtk::ToggleButton)> = Vec::new();
     for mode in controls::modes() {
@@ -358,7 +358,7 @@ fn mode_buttons() -> Vec<(i32, gtk::ToggleButton)> {
     buttons
 }
 
-/// 讀到螢幕的值之前不能操作。
+/// Disabled until the value has been read from the monitor.
 fn slider(control: &'static Control) -> (&'static Control, gtk::Scale) {
     let (min, max) = control.bounds();
     let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, min.into(), max.into(), 1.0);
@@ -370,9 +370,9 @@ fn slider(control: &'static Control) -> (&'static Control, gtk::Scale) {
     (control, scale)
 }
 
-/// 開啟小面板；已經開啟時把它關閉。
+/// Open the panel; close it if it is already open.
 pub fn run() -> Result<()> {
-    // 視窗類別 (WM_CLASS) 取自程式名稱，用來找到並辨識自己的視窗
+    // The window class (WM_CLASS) comes from the program name and identifies our own window
     glib::set_prgname(Some(APP_ID));
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.connect_activate(|app| {
@@ -383,10 +383,10 @@ pub fn run() -> Result<()> {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::PreferDark);
         let panel = Panel::build(app);
         panel.present();
-        // 視窗存在期間要有人持有 Panel，各個 callback 只拿弱參考
+        // Something must own Panel while the window exists; callbacks only hold weak references
         let window = panel.window.clone();
         window.connect_destroy(move |_| {
-            // 移入這個 closure，視窗銷毀後才釋放
+            // Moved into this closure, released when the window is destroyed
             let _keep_alive = &panel;
         });
     });

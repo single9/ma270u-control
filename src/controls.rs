@@ -1,27 +1,28 @@
-//! 可調整項目與 VCP 碼對照。
+//! Adjustable controls and their DDC/CI VCP codes for the BenQ MA270U.
 //!
-//! 編碼與電子紙共用 0x27，靠高位元組區分，必須整個 16 位元一起寫入。
+//! Coding and ePaper share low byte `0x27` and are distinguished by the high byte,
+//! so the full 16-bit value must be written.
 
 use anyhow::{Context, Result, bail};
 
 use crate::i18n::{tf, tr};
 
-/// 選項清單中的一項。
+/// One item of an option list.
 pub struct Choice {
     pub key: &'static str,
     pub value: i32,
-    /// 英文名稱 (`msgid`)；顯示時用 `display_label`
+    /// English name (`msgid`); display it with `display_label`
     pub label: &'static str,
 }
 
 impl Choice {
-    /// 目前語系的名稱。
+    /// Name in the current locale.
     pub fn display_label(&self) -> &'static str {
         tr(self.label)
     }
 }
 
-/// 項目的值型態。
+/// Value type of a control.
 pub enum Kind {
     Range {
         min: i32,
@@ -32,15 +33,15 @@ pub enum Kind {
         on: i32,
         off: i32,
     },
-    /// -10 (紅) 到 10 (綠)，0 為關閉
+    /// -10 (red) to 10 (green), 0 is off
     ColorWeak,
 }
 
-/// 一個可調整的項目。
+/// An adjustable control.
 pub struct Control {
     pub name: &'static str,
     pub code: u8,
-    /// 英文名稱 (`msgid`)；顯示時用 `display_label`
+    /// English name (`msgid`); display it with `display_label`
     pub label: &'static str,
     pub kind: Kind,
 }
@@ -79,10 +80,10 @@ const fn switch(name: &'static str, code: u8, label: &'static str, on: i32, off:
     }
 }
 
-/// 需要 HDR 訊號才能切換的色彩模式。
+/// Color modes that can only be selected with an HDR signal.
 pub const HDR: i32 = 0x23;
 
-/// 所有項目，也是 `ma270u get` 的列出順序。
+/// All controls, also the listing order of `ma270u get`.
 pub static CONTROLS: &[Control] = &[
     choice(
         "mode",
@@ -209,7 +210,7 @@ pub static CONTROLS: &[Control] = &[
     range("sat-cyan", 0x5C, "Cyan Saturation", 100),
     range("sat-blue", 0x5D, "Blue Saturation", 100),
     range("sat-magenta", 0x5E, "Magenta Saturation", 100),
-    // 以下是 OSD 選單裡的設定
+    // The following are settings from the OSD menu
     choice(
         "ama",
         0xF0,
@@ -281,7 +282,7 @@ pub static CONTROLS: &[Control] = &[
     ),
 ];
 
-/// 情境儲存的項目，也是套用順序：先切模式，其他值才會寫進正確的模式。
+/// Controls saved in a profile, in apply order: switch mode first so other values go into the right mode.
 pub const PROFILE_KEYS: &[&str] = &[
     "mode",
     "bi",
@@ -291,15 +292,15 @@ pub const PROFILE_KEYS: &[&str] = &[
     "lowblue",
 ];
 
-/// 系統匣小面板上的滑桿。
+/// Sliders on the small tray panel.
 pub const QUICK_KEYS: &[&str] = &["brightness", "lowblue", "volume"];
 
-/// 依名稱尋找；用於使用者輸入與設定檔。
+/// Look up by name; for user input and config files.
 pub fn find(name: &str) -> Option<&'static Control> {
     CONTROLS.iter().find(|c| c.name == name)
 }
 
-/// 色彩模式的選項。
+/// Options of the color mode control.
 pub fn modes() -> &'static [Choice] {
     match find("mode").map(|control| &control.kind) {
         Some(Kind::Choice(list)) => list,
@@ -307,22 +308,22 @@ pub fn modes() -> &'static [Choice] {
     }
 }
 
-/// 用於程式內部寫死的名稱；外部輸入請用 `find`。
+/// For names hard-coded in the program; use `find` for external input.
 #[expect(
     clippy::panic,
-    reason = "名稱都是程式內的常數，寫錯會在第一次執行時就發現"
+    reason = "names are in-program constants, so a typo shows up on the first run"
 )]
 pub fn get(name: &str) -> &'static Control {
     find(name).unwrap_or_else(|| panic!("undefined control {name}"))
 }
 
 impl Control {
-    /// 目前語系的名稱。
+    /// Name in the current locale.
     pub fn display_label(&self) -> &'static str {
         tr(self.label)
     }
 
-    /// 滑桿的範圍；選項與開關沒有範圍。
+    /// Slider range; options and switches have none.
     pub fn bounds(&self) -> (i32, i32) {
         match self.kind {
             Kind::Range { min, max } => (min, max),
@@ -339,7 +340,7 @@ impl Control {
         }
     }
 
-    /// 螢幕原始值轉成工具使用的值。
+    /// Convert the raw monitor value to the value used by this tool.
     pub fn decode(&self, raw: u16) -> i32 {
         let [hi, lo] = raw.to_be_bytes().map(i32::from);
         match self.kind {
@@ -348,14 +349,14 @@ impl Control {
                 4 => hi,
                 _ => 0,
             },
-            // 只有色彩模式的高位元組有意義
+            // Only the high byte of the color mode is meaningful
             Kind::Choice(_) if self.name != "mode" => lo,
             Kind::Switch { .. } => lo,
             _ => i32::from(raw),
         }
     }
 
-    /// 轉成要寫入螢幕的值；不在允許範圍內時回傳 `None`。
+    /// Convert to the value to write to the monitor; `None` if out of the allowed range.
     pub fn encode(&self, value: i32) -> Option<u16> {
         if !self.allows(value) {
             return None;
@@ -371,7 +372,7 @@ impl Control {
         }
     }
 
-    /// 選項值對應的英文代號。
+    /// English key of an option value.
     pub fn key_of(&self, v: i32) -> Option<&'static str> {
         match self.kind {
             Kind::Choice(list) => list.iter().find(|c| c.value == v).map(|c| c.key),
@@ -379,7 +380,7 @@ impl Control {
         }
     }
 
-    /// 給人看的值。
+    /// Human-readable value.
     pub fn describe(&self, v: i32) -> String {
         let unknown = || tf("Unknown 0x{value}", &[("value", &format!("{v:02x}"))]);
         match self.kind {
@@ -403,7 +404,7 @@ impl Control {
         }
     }
 
-    /// 解析命令列的值；`current` 只在 +5 / -5 這種相對值時呼叫。
+    /// Parse a command-line value; `current` is only called for relative values such as +5 / -5.
     pub fn parse(&self, text: &str, current: impl FnOnce() -> Result<i32>) -> Result<i32> {
         match self.kind {
             Kind::Choice(list) => match list.iter().find(|choice| choice.key == text) {
@@ -436,7 +437,7 @@ fn allowed(values: &str) -> String {
     tf("Allowed values: {values}", &[("values", values)])
 }
 
-/// 以逗號列出選項的英文代號。
+/// Comma-separated English keys of the options.
 pub fn keys(list: &[Choice]) -> String {
     list.iter()
         .map(|choice| choice.key)
@@ -514,8 +515,11 @@ mod tests {
         assert!(parse("mode", "bogus", 0).is_none());
         assert!(parse("brightness", "abc", 0).is_none());
         assert!(parse("mute", "maybe", 0).is_none());
-        let offline = get("volume").parse("+1", || bail!("螢幕離線"));
-        assert!(offline.is_err(), "讀不到目前的值時不可猜測");
+        let offline = get("volume").parse("+1", || bail!("monitor offline"));
+        assert!(
+            offline.is_err(),
+            "must not guess when the current value cannot be read"
+        );
     }
 
     #[test]

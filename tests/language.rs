@@ -1,4 +1,4 @@
-//! 介面語言的端對端測試；只執行不會碰到螢幕的指令。
+//! End-to-end test of the UI language; only runs commands that do not touch the monitor.
 
 use std::process::Command;
 use std::{env, fs, process};

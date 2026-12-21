@@ -1,4 +1,4 @@
-//! `~/.config/ma270u` 底下的檔案，以及背景程式的執行與自動啟動。
+//! Files under `~/.config/ma270u`, and running and autostarting the daemon.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
@@ -18,21 +18,21 @@ fn config_home() -> Result<PathBuf> {
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(|| env::home_dir().map(|home| home.join(".config")))
-        // 延後翻譯：`i18n::init` 讀取設定時還不能初始化翻譯表
+        // Translate later: the translation table cannot be initialized while `i18n::init` reads the settings
         .with_context(|| tr("Home directory not found"))
 }
 
-/// 代入 `{path}` 的訊息。
+/// Message with `{path}` substituted.
 fn path_message(msgid: &'static str, path: &Path) -> String {
     tf(msgid, &[("path", &path.display().to_string())])
 }
 
-/// 設定檔的完整路徑。
+/// Full path of a config file.
 pub fn path(file: &str) -> Result<PathBuf> {
     Ok(config_home()?.join("ma270u").join(file))
 }
 
-/// 檔案不存在時回傳 `None`；損毀時回傳錯誤，避免之後被空設定覆蓋。
+/// Returns `None` if the file does not exist; fails if it is corrupt, so empty settings never overwrite it.
 pub fn read_json(path: &Path) -> Result<Option<Value>> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
@@ -48,13 +48,13 @@ fn replace(path: &Path, text: &str) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    // 先寫暫存檔再換名，中途失敗也不會毀掉原檔
+    // Write a temporary file and rename it, so a failure midway does not destroy the original
     let tmp = path.with_extension("tmp");
     fs::write(&tmp, text)?;
     fs::rename(tmp, path)
 }
 
-/// 覆寫 JSON 檔，必要時建立目錄。
+/// Overwrite a JSON file, creating the directory if needed.
 pub fn write_json(path: &Path, value: &Value) -> Result<()> {
     replace(path, &format!("{value:#}\n")).with_context(|| path_message("Cannot save {path}", path))
 }
@@ -84,17 +84,17 @@ fn write_language(file: &Path, lang: Language) -> Result<()> {
     write_json(file, &value)
 }
 
-/// 儲存的介面語言；沒有設定時是 [`Language::Auto`]。
+/// Saved UI language; [`Language::Auto`] when not set.
 pub fn language() -> Result<Language> {
     read_language(&path(SETTINGS)?)
 }
 
-/// 儲存介面語言，保留其他設定。
+/// Save the UI language, keeping other settings.
 pub fn set_language(lang: Language) -> Result<()> {
     write_language(&path(SETTINGS)?, lang)
 }
 
-/// 更新程式後，舊行程的執行檔連結會帶有 " (deleted)"。
+/// After an upgrade, the executable link of the old process ends in " (deleted)".
 fn strip_deleted(exe: PathBuf) -> PathBuf {
     match exe
         .to_str()
@@ -111,7 +111,7 @@ fn current_exe() -> Result<PathBuf> {
         .context(tr("Cannot find the program path"))
 }
 
-/// 啟動自己的另一個行程，不受目前視窗關閉影響；它結束時呼叫 `on_exit`。
+/// Start another process of ourselves that outlives the current window; call `on_exit` when it ends.
 pub fn launch(args: &[&str], on_exit: impl FnOnce() + Send + 'static) -> Result<()> {
     let mut child = Command::new(current_exe()?)
         .args(args)
@@ -120,7 +120,7 @@ pub fn launch(args: &[&str], on_exit: impl FnOnce() + Send + 'static) -> Result<
         .process_group(0)
         .spawn()
         .context(tr("Cannot start the program"))?;
-    // 一定要等待子行程，否則會留下殭屍行程
+    // The child must be waited on, or it becomes a zombie
     thread::spawn(move || {
         if let Err(e) = child.wait() {
             let error = e.to_string();
@@ -137,7 +137,7 @@ pub fn launch(args: &[&str], on_exit: impl FnOnce() + Send + 'static) -> Result<
     Ok(())
 }
 
-/// 登出後會自動清空的目錄。
+/// Directory that is cleared automatically on logout.
 fn runtime_path(file: &str) -> PathBuf {
     env::var_os("XDG_RUNTIME_DIR")
         .map_or_else(env::temp_dir, PathBuf::from)
@@ -148,7 +148,7 @@ fn lock_path() -> PathBuf {
     runtime_path("ma270u-tray.lock")
 }
 
-/// 標記檔存在就代表暫停，讓小面板與背景程式共用狀態。
+/// The marker file means paused, so the panel and the daemon share the state.
 fn pause_path() -> PathBuf {
     runtime_path("ma270u-paused")
 }
@@ -163,12 +163,12 @@ fn set_marker(path: &Path, is_set: bool) -> io::Result<()> {
     }
 }
 
-/// 自動切換是否暫停。
+/// Whether automatic switching is paused.
 pub fn is_paused() -> bool {
     pause_path().exists()
 }
 
-/// 暫停或繼續自動切換。
+/// Pause or resume automatic switching.
 pub fn set_paused(is_paused: bool) -> Result<()> {
     set_marker(&pause_path(), is_paused).context(tr("Cannot change the pause state"))
 }
@@ -194,7 +194,7 @@ fn acquire_lock(path: &Path) -> Result<File> {
 
 fn lock_owner(path: &Path) -> Option<Pid> {
     let mut file = File::open(path).ok()?;
-    // 能取得鎖就代表沒有人持有，檔案是舊的
+    // If we can take the lock, nobody holds it and the file is stale
     if file.try_lock().is_ok() {
         return None;
     }
@@ -212,17 +212,17 @@ fn stop_owner(path: &Path) -> Result<()> {
     }
 }
 
-/// 背景程式的單一執行鎖；回傳的 File 要保留到程式結束。
+/// Single-instance lock of the daemon; keep the returned File until the program exits.
 pub fn acquire_daemon_lock() -> Result<File> {
     acquire_lock(&lock_path())
 }
 
-/// 背景程式是否正在執行。
+/// Whether the daemon is running.
 pub fn is_daemon_running() -> bool {
     lock_owner(&lock_path()).is_some()
 }
 
-/// 要求背景程式結束；沒有在執行時不做任何事。
+/// Ask the daemon to quit; does nothing if it is not running.
 pub fn stop_daemon() -> Result<()> {
     stop_owner(&lock_path())
 }
@@ -251,12 +251,12 @@ fn remove_autostart(path: &Path) -> Result<()> {
     }
 }
 
-/// 登入時是否會自動啟動背景程式。
+/// Whether the daemon starts automatically at login.
 pub fn is_autostart_enabled() -> bool {
     autostart_path().is_ok_and(|path| path.exists())
 }
 
-/// 設定登入時是否自動啟動背景程式。
+/// Set whether the daemon starts automatically at login.
 pub fn set_autostart(is_enabled: bool) -> Result<()> {
     let path = autostart_path()?;
     if is_enabled {
@@ -266,7 +266,7 @@ pub fn set_autostart(is_enabled: bool) -> Result<()> {
     }
 }
 
-/// 測試用的暫存目錄，離開範圍時刪除。
+/// Temporary directory for tests, removed when it goes out of scope.
 #[cfg(test)]
 pub struct TempDir(pub PathBuf);
 
@@ -274,7 +274,7 @@ pub struct TempDir(pub PathBuf);
 impl TempDir {
     pub fn new(name: &str) -> Self {
         let dir = env::temp_dir().join(format!("ma270u-{name}-{}", process::id()));
-        fs::create_dir_all(&dir).expect("應能建立暫存目錄");
+        fs::create_dir_all(&dir).expect("should create the temporary directory");
         Self(dir)
     }
 }
@@ -282,7 +282,7 @@ impl TempDir {
 #[cfg(test)]
 impl Drop for TempDir {
     fn drop(&mut self) {
-        // 暫存目錄殘留不影響測試結果
+        // A leftover temporary directory does not affect test results
         let _ = fs::remove_dir_all(&self.0);
     }
 }
@@ -294,8 +294,8 @@ mod tests {
 
     use super::*;
 
-    /// 建立子行程的瞬間會複製檔案描述子，讓別的測試剛放開的鎖仍被持有，
-    /// 所以用到鎖或子行程的測試不能同時執行。
+    /// Spawning a child copies file descriptors, keeping a lock another test just released still held,
+    /// so tests that use locks or child processes must not run concurrently.
     static LOCK_TESTS: Mutex<()> = Mutex::new(());
 
     #[test]
@@ -306,11 +306,14 @@ mod tests {
         write_json(&file, &Value::from(1)).unwrap();
         assert_eq!(read_json(&file).unwrap(), Some(Value::from(1)));
         fs::write(&file, "{壞掉").unwrap();
-        assert!(read_json(&file).is_err(), "損毀的檔案不可當成空檔");
-        assert!(read_json(&dir.0).is_err(), "目錄無法讀取");
+        assert!(
+            read_json(&file).is_err(),
+            "a corrupt file must not count as empty"
+        );
+        assert!(read_json(&dir.0).is_err(), "a directory cannot be read");
         assert!(
             write_json(&file.join("b.json"), &Value::Null).is_err(),
-            "上層是檔案，無法寫入"
+            "cannot write when the parent is a file"
         );
     }
 
@@ -330,9 +333,12 @@ mod tests {
             fs::write(&file, bad).unwrap();
             assert!(read_language(&file).is_err(), "{bad}");
         }
-        assert!(write_language(&file, Language::En).is_err(), "損毀的檔案");
+        assert!(write_language(&file, Language::En).is_err(), "corrupt file");
         fs::write(&file, "[]").unwrap();
-        assert!(write_language(&file, Language::En).is_err(), "不是物件");
+        assert!(
+            write_language(&file, Language::En).is_err(),
+            "not an object"
+        );
     }
 
     #[test]
@@ -340,16 +346,19 @@ mod tests {
         let _guard = LOCK_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
         let dir = TempDir::new("lock");
         let path = dir.0.join("lock");
-        assert_eq!(lock_owner(&path), None, "檔案不存在");
+        assert_eq!(lock_owner(&path), None, "missing file");
         let held = acquire_lock(&path).unwrap();
         assert!(acquire_lock(&path).is_err());
         assert_eq!(lock_owner(&path), Some(rustix::process::getpid()));
         held.set_len(0).unwrap();
-        assert_eq!(lock_owner(&path), None, "內容不是 PID");
+        assert_eq!(lock_owner(&path), None, "content is not a PID");
         drop(held);
         assert_eq!(lock_owner(&path), None);
         assert!(acquire_lock(&path).is_ok());
-        assert!(acquire_lock(&dir.0).is_err(), "目錄無法開啟");
+        assert!(
+            acquire_lock(&dir.0).is_err(),
+            "a directory cannot be opened"
+        );
     }
 
     #[test]
@@ -362,7 +371,7 @@ mod tests {
         stop_owner(&path).unwrap();
         assert!(
             child.try_wait().unwrap().is_none(),
-            "鎖沒有被持有時不可結束任何行程"
+            "must not kill any process when the lock is not held"
         );
 
         let held = File::open(&path).unwrap();
@@ -379,14 +388,17 @@ mod tests {
             set_marker(&path, is_set).unwrap();
             assert_eq!(path.exists(), is_set);
         }
-        assert!(set_marker(&path.join("x/y"), true).is_err(), "目錄不存在");
+        assert!(
+            set_marker(&path.join("x/y"), true).is_err(),
+            "missing directory"
+        );
     }
 
     #[test]
     fn autostart_file() {
         let dir = TempDir::new("autostart");
         let path = dir.0.join("autostart/x.desktop");
-        remove_autostart(&path).expect("檔案不存在時移除不算錯誤");
+        remove_autostart(&path).expect("removing a missing file is not an error");
         write_autostart(&path, Path::new("/opt/ma270u")).unwrap();
         assert!(
             fs::read_to_string(&path)
@@ -395,7 +407,10 @@ mod tests {
         );
         remove_autostart(&path).unwrap();
         assert!(!path.exists());
-        assert!(remove_autostart(&dir.0).is_err(), "目錄不能當成檔案移除");
+        assert!(
+            remove_autostart(&dir.0).is_err(),
+            "a directory cannot be removed as a file"
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! `ma270u tray`：系統匣圖示、定時切換情境、依使用中的程式切換色彩模式。
+//! `ma270u tray`: tray icon, scheduled profile switching, and color mode switching by active application.
 
 use std::ops::ControlFlow;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -19,20 +19,20 @@ use crate::windows::Windows;
 use crate::{config, profiles};
 
 const TICK: Duration = Duration::from_secs(1);
-/// 選單裡的亮度選項
+/// Brightness choices in the menu
 const BRIGHTNESS_LEVELS: [i32; 6] = [100, 75, 50, 25, 10, 0];
-/// 本工具視窗的類別開頭
+/// Class prefix of this tool's own windows
 const OWN_CLASS: &str = "local.ma270u.";
-/// 找不到螢幕時的重試間隔
+/// Retry interval when the monitor is not found
 const RETRY: Duration = Duration::from_secs(30);
 
 enum Command {
-    /// 相對調整
+    /// Relative adjustment
     Brightness(i32),
     SetBrightness(i32),
-    /// 開啟小面板
+    /// Open the small panel
     Panel,
-    /// 其他程式改了設定，重新讀取亮度
+    /// Another program changed a setting; reload the brightness
     Refresh,
     Profile(String),
     Mode(i32),
@@ -50,7 +50,7 @@ struct Icon {
 
 impl Icon {
     fn send(&self, command: Command) {
-        // 接收端只會在程式結束時消失，這時不需要再處理指令
+        // The receiver goes away only when the program ends, when no more commands matter
         let _ = self.tx.send(command);
     }
 
@@ -70,7 +70,7 @@ impl Icon {
 
 fn item(label: impl Into<String>, action: impl Fn() -> Command + Send + 'static) -> MenuItem<Icon> {
     StandardItem {
-        // 底線在選單中代表快速鍵，要重複才會顯示
+        // An underscore marks a mnemonic in menus, so it must be doubled to be shown
         label: label.into().replace('_', "__"),
         activate: Box::new(move |t: &mut Icon| t.send(action())),
         ..Default::default()
@@ -78,7 +78,7 @@ fn item(label: impl Into<String>, action: impl Fn() -> Command + Send + 'static)
     .into()
 }
 
-/// 沒有項目時停用，避免開啟空的選單。
+/// Disable when there are no items, to avoid opening an empty menu.
 fn submenu(label: &str, items: Vec<MenuItem<Icon>>) -> MenuItem<Icon> {
     SubMenu {
         label: label.into(),
@@ -116,7 +116,7 @@ impl ksni::Tray for Icon {
     }
     fn scroll(&mut self, delta: i32, orientation: Orientation) {
         if orientation == Orientation::Vertical && delta != 0 {
-            // 各桌面的單位不同 (1 或 120)，只取方向；往上捲是負值
+            // Units differ between desktops (1 or 120), so use only the direction; scrolling up is negative
             self.send(Command::Brightness(-5 * delta.signum()));
         }
     }
@@ -142,7 +142,7 @@ impl ksni::Tray for Icon {
     }
 }
 
-/// 以當地時間累計的分鐘數
+/// Minutes accumulated in local time
 fn local_minutes() -> Result<i64> {
     let now = glib::DateTime::now_local().context(tr("Cannot get the current time"))?;
     Ok(now
@@ -155,7 +155,7 @@ fn modified(file: &str) -> Option<SystemTime> {
     fs::metadata(config::path(file).ok()?).ok()?.modified().ok()
 }
 
-/// 執行規則時需要的螢幕操作，測試時以假的實作取代。
+/// Monitor operations needed to run the rules, replaced by a fake in tests.
 trait Display {
     fn mode(&mut self) -> Result<i32>;
     fn set_mode(&mut self, mode: i32) -> Result<()>;
@@ -176,7 +176,7 @@ impl Screen {
         };
         self.retry_at = None;
         if result.is_err() {
-            // 螢幕可能換了接孔或進入睡眠，之後重新尋找
+            // The monitor may have moved to another port or gone to sleep; search again later
             self.monitor = None;
             self.retry_at = Some(Instant::now() + RETRY);
         }
@@ -228,15 +228,15 @@ impl Display for Screen {
 #[derive(Default)]
 struct Engine {
     rules: Rules,
-    /// 已套用 (或不必套用) 的定時項目，與它開始的時刻
+    /// The scheduled entry already applied (or not needed) and the time it started
     current: Option<(i64, Slot)>,
     apps: AppSwitcher,
-    /// 進入程式規則前的模式
+    /// Mode in use before the application rule
     previous: Option<i32>,
 }
 
 impl Engine {
-    /// 啟動時若有兩筆以上的定時，就套用目前時段；只有一筆時不動，等到指定時間。
+    /// Apply the current slot at startup if there are two or more; with only one, wait for its time.
     fn start(rules: Rules, now: i64) -> Self {
         let current = if rules.schedule.len() < 2 {
             rules.effective(now).map(|(at, s)| (at, s.clone()))
@@ -250,7 +250,7 @@ impl Engine {
         }
     }
 
-    /// 編輯規則時不立刻改變畫面，從下一個時間點開始生效。
+    /// Editing rules does not change the screen at once; it takes effect from the next time point.
     fn reload(&mut self, rules: Rules, now: i64) {
         self.current = rules.effective(now).map(|(at, s)| (at, s.clone()));
         self.rules = rules;
@@ -262,7 +262,7 @@ impl Engine {
             Some(Switch::Leave) => self.leave(display)?,
             None => {}
         }
-        // 程式規則生效期間先不動，離開後再補套用，以免把值寫進別的模式
+        // Hold off while an application rule is active and apply later, to avoid writing into another mode
         if self.apps.active.is_some() {
             return Ok(());
         }
@@ -273,13 +273,13 @@ impl Engine {
         if self.previous.is_none() {
             self.previous = Some(display.mode()?);
         }
-        // 模式被螢幕拒絕 (例如沒有 HDR 訊號) 時不要一直重試
+        // Do not keep retrying when the monitor rejects the mode (e.g. no HDR signal)
         self.apps.active = Some(mode);
         display.set_mode(mode)
     }
 
     fn leave(&mut self, display: &mut impl Display) -> Result<()> {
-        // 使用者中途自己換過模式的話，尊重使用者的選擇
+        // If the user changed the mode themselves in the meantime, respect that choice
         if let Some(previous) = self.previous
             && Some(display.mode()?) == self.apps.active
         {
@@ -305,7 +305,7 @@ impl Engine {
     }
 }
 
-/// 設定檔的修改時間，用來發現其他程式改了規則或情境。
+/// Modification times of the config files, to notice rule or profile changes by other programs.
 #[derive(Default, PartialEq, Clone, Copy)]
 struct FileTimes {
     rules: Option<SystemTime>,
@@ -329,7 +329,7 @@ struct Daemon {
     engine: Engine,
     files: FileTimes,
     is_paused: bool,
-    /// 使用中的程式對應的模式
+    /// Mode for the active application
     wanted: Option<i32>,
     last_error: String,
 }
@@ -344,7 +344,7 @@ impl Daemon {
             profiles: profiles::names().unwrap_or_else(|e| warn_default(&e)),
             is_paused: false,
         };
-        // 登入時面板可能比較晚啟動，所以不要求系統匣已經存在
+        // The panel may start late at login, so do not require the tray to exist yet
         let tray = icon
             .assume_sni_available(true)
             .spawn()
@@ -368,7 +368,7 @@ impl Daemon {
         })
     }
 
-    /// 只印出與上次不同的錯誤，避免每秒重複。
+    /// Print only errors that differ from the last one, to avoid repeating every second.
     fn report(&mut self, result: Result<()>) {
         let Err(e) = result else { return };
         let text = format!("{e:#}");
@@ -381,7 +381,7 @@ impl Daemon {
     fn open_panel(&self) -> Result<()> {
         let tx = self.tx.clone();
         config::launch(&["panel"], move || {
-            // 背景程式已結束時不需要更新
+            // No update is needed once the daemon has exited
             let _ = tx.send(Command::Refresh);
         })
     }
@@ -392,7 +392,7 @@ impl Daemon {
     }
 
     fn handle(&mut self, commands: impl IntoIterator<Item = Command>) -> ControlFlow<()> {
-        // 連續捲動滾輪時合併成一次寫入
+        // Merge continuous wheel scrolling into one write
         let mut delta: i32 = 0;
         for command in commands {
             let result = match command {
@@ -432,7 +432,7 @@ impl Daemon {
         }
     }
 
-    /// 小面板也能暫停自動切換，選單的勾選要跟著更新。
+    /// The panel can also pause automatic switching, so the menu check mark must follow.
     fn sync_pause(&mut self) {
         let is_paused = config::is_paused();
         if is_paused != self.is_paused {
@@ -452,12 +452,12 @@ impl Daemon {
         Ok(())
     }
 
-    /// 錯誤代表 X11 連線中斷，通常是登出。
+    /// An error means the X11 connection is gone, usually because of logout.
     fn detect_app(&mut self) -> Result<()> {
         let Some(windows) = &self.windows else {
             return Ok(());
         };
-        // 點選桌面或本工具的視窗時維持原狀，否則調整亮度會被當成離開程式
+        // Keep the state when the desktop or our own window is clicked, or adjusting brightness would count as leaving
         let focused = windows.focused().context(tr("X11 connection lost"))?;
         if let Some(classes) = focused.filter(|classes| !is_own_window(classes)) {
             self.wanted = self.engine.rules.mode_for(&classes);
@@ -479,11 +479,11 @@ impl Daemon {
         result
     }
 
-    /// 每秒執行一次；回傳錯誤時應結束程式。
+    /// Run once per second; the program should exit on error.
     fn tick(&mut self) -> Result<()> {
         self.reload_files();
         self.sync_pause();
-        // 登出後不要殘留，否則下次登入會無法啟動
+        // Do not linger after logout, or the next login cannot start it
         self.detect_app()?;
         let result = self.run_rules();
         self.report(result);
@@ -495,16 +495,16 @@ fn is_own_window(classes: &[String]) -> bool {
     classes.iter().any(|class| class.starts_with(OWN_CLASS))
 }
 
-/// 設定檔有問題時仍要能啟動，先用空的內容。
+/// Must still start when a config file is broken, using empty content first.
 fn warn_default<T: Default>(e: &anyhow::Error) -> T {
     eprintln!("{e:#}");
     T::default()
 }
 
-/// 執行背景程式，直到使用者結束或登出。
+/// Run the daemon until the user quits or logs out.
 pub fn run() -> Result<()> {
     let _lock = config::acquire_daemon_lock()?;
-    // 重新啟動後一律恢復自動切換
+    // Automatic switching is always resumed after a restart
     config::set_paused(false)?;
     let (tx, rx) = mpsc::channel();
     let mut daemon = Daemon::new(tx)?;
@@ -548,7 +548,7 @@ mod tests {
         fn set_mode(&mut self, mode: i32) -> Result<()> {
             self.log.push(format!("mode {mode}"));
             if self.fail {
-                bail!("拒絕");
+                bail!("rejected");
             }
             self.mode = mode;
             Ok(())
@@ -556,7 +556,7 @@ mod tests {
         fn apply_profile(&mut self, name: &str) -> Result<()> {
             self.log.push(name.into());
             if self.fail {
-                Err(anyhow!("離線"))
+                Err(anyhow!("offline"))
             } else {
                 Ok(())
             }

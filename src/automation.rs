@@ -1,4 +1,4 @@
-//! 自動化規則 (`~/.config/ma270u/automation.json`) 與切換邏輯；這裡不接觸螢幕。
+//! Automation rules (`~/.config/ma270u/automation.json`) and switching logic; never touches the monitor.
 
 use std::path::{Path, PathBuf};
 
@@ -10,42 +10,42 @@ use crate::{config, controls};
 
 const DAY: i64 = 24 * 60;
 
-/// 每天在固定時間套用的情境。
+/// A profile applied at a fixed time every day.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Slot {
-    /// 一天中的第幾分鐘
+    /// Minute of the day
     pub minute: u16,
     pub profile: String,
 }
 
-/// 使用某個程式時要切換的色彩模式。
+/// Color mode to switch to while an application is in use.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppRule {
-    /// 視窗的 `WM_CLASS`，不分大小寫
+    /// The window's `WM_CLASS`, case-insensitive
     pub class: String,
     pub mode: i32,
 }
 
-/// 所有自動化規則。
+/// All automation rules.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Rules {
     pub schedule: Vec<Slot>,
     pub apps: Vec<AppRule>,
 }
 
-/// 解析 22:00 這種時間，回傳一天中的第幾分鐘。
+/// Parse a time such as 22:00 into the minute of the day.
 pub fn parse_time(text: &str) -> Option<u16> {
     let (h, m) = text.split_once(':')?;
     let (h, m): (u16, u16) = (h.parse().ok()?, m.parse().ok()?);
     (h < 24 && m < 60).then(|| h * 60 + m)
 }
 
-/// 一天中的第幾分鐘轉成 22:00。
+/// Format a minute of the day as 22:00.
 pub fn format_time(minute: u16) -> String {
     format!("{:02}:{:02}", minute / 60, minute % 60)
 }
 
-/// 色彩模式的英文代號轉成值。
+/// Convert a color mode's English key to its value.
 pub fn parse_mode(key: &str) -> Result<i32> {
     controls::get("mode").parse(key, || {
         bail!(tr("Color mode does not support relative values"))
@@ -72,12 +72,12 @@ impl Rules {
         config::path("automation.json")
     }
 
-    /// 讀取規則；檔案不存在時是空的。
+    /// Load the rules; empty if the file does not exist.
     pub fn load() -> Result<Self> {
         Self::load_from(&Self::path()?)
     }
 
-    /// 儲存規則；執行中的背景程式會自動重新讀取。
+    /// Save the rules; a running daemon reloads them automatically.
     pub fn save(&self) -> Result<()> {
         self.save_to(&Self::path()?)
     }
@@ -118,7 +118,7 @@ impl Rules {
         config::write_json(path, &json!({"schedule": schedule, "apps": apps}))
     }
 
-    /// 同一時間只保留一筆。
+    /// Only one entry per time.
     pub fn set_slot(&mut self, minute: u16, profile: &str) {
         self.schedule.retain(|s| s.minute != minute);
         self.schedule.push(Slot {
@@ -128,14 +128,14 @@ impl Rules {
         self.schedule.sort_by_key(|s| s.minute);
     }
 
-    /// 移除指定時間的項目，回傳是否存在。
+    /// Remove the entry at the given time; returns whether it existed.
     pub fn remove_slot(&mut self, minute: u16) -> bool {
         let before = self.schedule.len();
         self.schedule.retain(|slot| slot.minute != minute);
         self.schedule.len() != before
     }
 
-    /// 移除指定程式的規則，回傳是否存在。
+    /// Remove the rule for the given application; returns whether it existed.
     pub fn remove_app(&mut self, class: &str) -> bool {
         let before = self.apps.len();
         self.apps
@@ -143,7 +143,7 @@ impl Rules {
         self.apps.len() != before
     }
 
-    /// 同一程式只保留一筆。
+    /// Only one rule per application.
     pub fn set_app(&mut self, class: &str, mode: i32) {
         self.apps.retain(|a| !a.class.eq_ignore_ascii_case(class));
         self.apps.push(AppRule {
@@ -152,8 +152,8 @@ impl Rules {
         });
     }
 
-    /// 這個時刻應該生效的項目，以及它開始的時刻。
-    /// `now` 是累計分鐘數；今天還沒到第一筆時，沿用昨天的最後一筆。
+    /// The entry that should be in effect now, and the time it started.
+    /// `now` is in accumulated minutes; before today's first entry, yesterday's last one carries over.
     pub fn effective(&self, now: i64) -> Option<(i64, &Slot)> {
         let (midnight, minute) = (now - now.rem_euclid(DAY), now.rem_euclid(DAY));
         match self
@@ -169,7 +169,7 @@ impl Rules {
         }
     }
 
-    /// 視窗類別符合規則時要使用的模式。
+    /// Mode to use when the window class matches a rule.
     pub fn mode_for(&self, classes: &[String]) -> Option<i32> {
         self.apps
             .iter()
@@ -178,25 +178,25 @@ impl Rules {
     }
 }
 
-/// 色彩模式的切換動作。
+/// Color mode switching actions.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Switch {
-    /// 進入指定模式
+    /// Enter the given mode
     Enter(i32),
-    /// 離開規則，回到先前的模式
+    /// Leave the rule and return to the previous mode
     Leave,
 }
 
-/// 依使用中的程式決定何時切換。切換視窗時畫面會閃，所以同一結果要連續兩次才算數。
+/// Decide when to switch by active application. Switching windows flickers, so require the same result twice.
 #[derive(Default)]
 pub struct AppSwitcher {
     candidate: Option<i32>,
-    /// 目前生效的規則模式
+    /// Mode of the rule currently in effect
     pub active: Option<i32>,
 }
 
 impl AppSwitcher {
-    /// 傳入這次偵測到的規則模式，回傳需要執行的切換。
+    /// Takes the rule mode detected this time and returns the switch to perform.
     pub fn step(&mut self, wanted: Option<i32>) -> Option<Switch> {
         let is_stable = self.candidate == wanted;
         self.candidate = wanted;
@@ -241,18 +241,22 @@ mod tests {
         assert_eq!(at(22, 0), "夜間");
         assert_eq!(r.effective(10 * DAY + 60).unwrap().0, 9 * DAY + 22 * 60);
         r.set_slot(7 * 60, "夜間");
-        assert_eq!(r.schedule.len(), 2, "同一時間應覆蓋");
+        assert_eq!(r.schedule.len(), 2, "the same time should overwrite");
     }
 
     #[test]
     fn app_switching_is_debounced() {
         let mut s = AppSwitcher::default();
         assert_eq!(s.step(None), None);
-        assert_eq!(s.step(Some(5)), None, "第一次只是候選");
-        assert_eq!(s.step(None), None, "只是經過");
+        assert_eq!(s.step(Some(5)), None, "the first time is only a candidate");
+        assert_eq!(s.step(None), None, "just passing by");
         assert_eq!(s.step(Some(5)), None);
         assert_eq!(s.step(Some(5)), Some(Switch::Enter(5)));
-        assert_eq!(s.step(Some(5)), Some(Switch::Enter(5)), "尚未成功就要再試");
+        assert_eq!(
+            s.step(Some(5)),
+            Some(Switch::Enter(5)),
+            "retry until it succeeds"
+        );
         s.active = Some(5);
         assert_eq!(s.step(Some(5)), None);
         assert_eq!(s.step(None), None);

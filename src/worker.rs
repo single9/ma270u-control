@@ -1,4 +1,4 @@
-//! 在背景執行緒讀寫螢幕，讓介面不會卡住。
+//! Read and write the monitor on a background thread so the UI does not freeze.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -11,39 +11,39 @@ use gtk::glib;
 use crate::controls;
 use crate::monitor::{Monitor, Values};
 
-/// 讀寫以外的工作。
+/// Work other than reading and writing.
 pub enum Job {
     Read,
     Apply(Values),
-    /// 讀取目前設定並存成情境
+    /// Read the current settings and save them as a profile
     Capture(String),
-    /// 做完手上的工作後結束執行緒
+    /// Finish the pending work, then end the thread
     Stop,
 }
 
-/// 背景執行緒的一件工作。
+/// One job for the background thread.
 enum Task {
     Write(&'static str, i32),
     Job(Job),
 }
 
-/// 背景執行緒回報的結果。
+/// Result reported by the background thread.
 pub enum Event {
     Values(Values),
     Captured(String, Values),
     Failed(Error),
-    /// 耗時的工作開始 (`true`) 或結束 (`false`)
+    /// A slow job started (`true`) or finished (`false`)
     Busy(bool),
 }
 
 #[derive(Default)]
 struct Tasks {
-    /// 同一項目只保留最後的值，拖曳滑桿時不會塞住
+    /// Only the last value per control is kept, so dragging a slider does not clog the queue
     pending: Vec<(&'static str, i32)>,
     jobs: VecDeque<Job>,
 }
 
-/// 介面交給背景執行緒的工作。
+/// Jobs handed from the UI to the background thread.
 #[derive(Default)]
 pub struct Queue {
     tasks: Mutex<Tasks>,
@@ -55,7 +55,7 @@ impl Queue {
         self.tasks.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// 寫入一個項目；還沒寫入的舊值會被取代。
+    /// Write a control; an older value that has not been written yet is replaced.
     pub fn write(&self, name: &'static str, value: i32) {
         let mut t = self.lock();
         match t.pending.iter_mut().find(|(n, _)| *n == name) {
@@ -65,24 +65,24 @@ impl Queue {
         self.ready.notify_one();
     }
 
-    /// 排入寫入以外的工作。
+    /// Queue work other than a write.
     pub fn submit(&self, job: Job) {
         self.lock().jobs.push_back(job);
         self.ready.notify_one();
     }
 
-    /// 是否還有沒寫入的值。
+    /// Whether any values are still waiting to be written.
     #[cfg(test)]
     pub fn has_pending(&self) -> bool {
         !self.lock().pending.is_empty()
     }
 
-    /// 還沒寫入的項目名稱。
+    /// Names of the controls waiting to be written.
     pub fn pending_names(&self) -> Vec<&'static str> {
         self.lock().pending.iter().map(|(name, _)| *name).collect()
     }
 
-    /// 等待下一件工作；寫入優先於其他工作。
+    /// Wait for the next job; writes take priority over other work.
     fn next(&self) -> Task {
         let mut t = self.lock();
         loop {
@@ -98,7 +98,7 @@ impl Queue {
     }
 }
 
-/// 耗時到需要顯示忙碌指示的工作；拖曳滑桿的快速寫入不算。
+/// Work slow enough to need a busy indicator; quick writes while dragging a slider do not count.
 fn is_slow(task: &Task) -> bool {
     match task {
         Task::Job(Job::Read | Job::Apply(_) | Job::Capture(_)) => true,
@@ -107,14 +107,14 @@ fn is_slow(task: &Task) -> bool {
     }
 }
 
-/// 決定重新讀取時要讀哪些項目。
+/// Decide which controls to read when reloading.
 pub type Reader = fn(&mut Monitor) -> Result<Values>;
 
 fn perform(monitor: &mut Monitor, task: Task, read: Reader) -> Result<Option<Event>> {
     match task {
         Task::Write(name, value) => {
             monitor.write(controls::get(name), value)?;
-            // 其他項目不會連帶改變別的設定，不必重新讀取
+            // Other controls do not change any other setting, so no reload is needed
             if !matches!(name, "mode" | "temp" | "gamma" | "bi") {
                 return Ok(None);
             }
@@ -129,7 +129,7 @@ fn perform(monitor: &mut Monitor, task: Task, read: Reader) -> Result<Option<Eve
     Ok(Some(Event::Values(read(monitor)?)))
 }
 
-/// 沿用已開啟的連線；第一次使用或連線失效後才重新尋找螢幕。
+/// Reuse the open connection; search for the monitor only on first use or after the connection fails.
 fn connect(slot: &mut Option<Monitor>) -> Result<&mut Monitor> {
     match slot {
         Some(monitor) => Ok(monitor),
@@ -137,17 +137,17 @@ fn connect(slot: &mut Option<Monitor>) -> Result<&mut Monitor> {
     }
 }
 
-/// 執行一件工作，回傳要通知介面的結果。
+/// Run one job and return the results to report to the UI.
 fn run(queue: &Queue, monitor: &mut Option<Monitor>, task: Task, read: Reader) -> Option<Event> {
     let is_read = matches!(task, Task::Job(Job::Read));
     match connect(monitor).and_then(|monitor| perform(monitor, task, read)) {
         Ok(event) => event,
         Err(e) => {
             if is_read {
-                // 螢幕可能換了接孔，下次重新尋找
+                // The monitor may have moved to another port, so search again next time
                 *monitor = None;
             } else {
-                // 寫入失敗，畫面要回到螢幕的實際值
+                // The write failed, so the UI must go back to the monitor's actual value
                 queue.submit(Job::Read);
             }
             Some(Event::Failed(e))
@@ -155,7 +155,7 @@ fn run(queue: &Queue, monitor: &mut Option<Monitor>, task: Task, read: Reader) -
     }
 }
 
-/// 逐一處理工作，直到收到 `Job::Stop` 或介面不再接收結果。
+/// Process jobs one by one until `Job::Stop` arrives or the UI stops receiving results.
 fn worker(queue: &Queue, events: &async_channel::Sender<Event>, read: Reader) {
     let mut monitor = None;
     loop {
@@ -178,8 +178,8 @@ fn worker(queue: &Queue, events: &async_channel::Sender<Event>, read: Reader) {
     }
 }
 
-/// 啟動背景執行緒，並在介面執行緒逐一處理結果；`handle` 回傳 `false` 時停止。
-/// 收到 `Job::Stop` 並做完其他工作後，會呼叫 `finish`。
+/// Start the background thread and handle its results on the UI thread; stop when `handle` returns `false`.
+/// `finish` is called after `Job::Stop` is received and the other work is done.
 pub fn start(
     queue: &Arc<Queue>,
     read: Reader,

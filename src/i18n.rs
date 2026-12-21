@@ -1,4 +1,4 @@
-//! 介面字串的翻譯：程式裡的英文字串是 `msgid`，繁體中文放在內嵌的 `po/zh_TW.po`。
+//! UI string translation: English strings in the code are the `msgid`; zh-TW lives in the embedded `po/zh_TW.po`.
 
 use std::collections::HashMap;
 use std::env;
@@ -12,20 +12,20 @@ const ZH_TW: &str = include_str!("../po/zh_TW.po");
 
 static CATALOG: OnceLock<Option<Catalog>> = OnceLock::new();
 
-/// 介面語言設定。
+/// UI language setting.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
-    /// 跟隨系統語系。
+    /// Follow the system locale.
     #[default]
     Auto,
-    /// 英文。
+    /// English.
     En,
-    /// 台灣正體中文。
+    /// Traditional Chinese (Taiwan).
     ZhTw,
 }
 
 impl Language {
-    /// 解析語言名稱，不分大小寫；不支援時回傳 `None`。
+    /// Parse a language name, case-insensitively; `None` if unsupported.
     pub fn parse(text: &str) -> Option<Self> {
         match text.to_ascii_lowercase().as_str() {
             "auto" => Some(Self::Auto),
@@ -35,7 +35,7 @@ impl Language {
         }
     }
 
-    /// 儲存與顯示用的名稱。
+    /// Name used for storage and display.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
@@ -45,7 +45,7 @@ impl Language {
     }
 }
 
-/// `.po` 檔裡的一筆資料。
+/// One entry of a `.po` file.
 #[derive(Default)]
 struct Entry {
     id: String,
@@ -53,7 +53,7 @@ struct Entry {
     is_fuzzy: bool,
 }
 
-/// 接續行要附加到哪個欄位。
+/// Which field a continuation line is appended to.
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Field {
     #[default]
@@ -99,7 +99,7 @@ impl Parser {
         target.push_str(&unescape(inner.unwrap_or_default()));
     }
 
-    /// 上一筆已經讀完 `msgstr` 時收進清單。
+    /// Push the previous entry once its `msgstr` has been read.
     fn finish(&mut self) {
         if self.field == Field::Text {
             self.entries.push(std::mem::take(&mut self.entry));
@@ -126,7 +126,7 @@ fn unescape(text: &str) -> String {
     out
 }
 
-/// 所有資料，包含標頭與未翻譯的項目。
+/// All entries, including the header and untranslated ones.
 fn entries(source: &str) -> Vec<Entry> {
     let mut parser = Parser::default();
     for line in source.lines() {
@@ -136,7 +136,7 @@ fn entries(source: &str) -> Vec<Entry> {
     parser.entries
 }
 
-/// 可使用的翻譯；略過標頭、`fuzzy` 與空白的 `msgstr`。
+/// Usable translations; skips the header, `fuzzy` entries and empty `msgstr`.
 fn parse_po(source: &str) -> Catalog {
     entries(source)
         .into_iter()
@@ -145,7 +145,7 @@ fn parse_po(source: &str) -> Catalog {
         .collect()
 }
 
-/// 語系名稱是繁體中文時回傳 `true`。
+/// Returns `true` if the locale name is Traditional Chinese.
 fn is_traditional_chinese(locale: &str) -> bool {
     let name = locale.split(['.', '@']).next().unwrap_or_default();
     let name = name.to_ascii_lowercase().replace('-', "_");
@@ -154,7 +154,7 @@ fn is_traditional_chinese(locale: &str) -> bool {
         .any(|prefix| name.starts_with(prefix))
 }
 
-/// 依 `LANGUAGE`、`LC_ALL`、`LC_MESSAGES`、`LANG` 的順序決定是否使用繁體中文。
+/// Decide whether to use Traditional Chinese from `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`, in that order.
 fn wants_zh_tw(var: impl Fn(&str) -> Option<String>) -> bool {
     let language = var("LANGUAGE").unwrap_or_default();
     for item in language.split(':') {
@@ -171,7 +171,7 @@ fn wants_zh_tw(var: impl Fn(&str) -> Option<String>) -> bool {
         .is_some_and(|locale| is_traditional_chinese(&locale))
 }
 
-/// 依序看命令列指定、儲存的設定、環境變數。
+/// Check the command-line option, the saved setting, then the environment variables.
 fn use_zh_tw(cli: Language, saved: Language, var: impl Fn(&str) -> Option<String>) -> bool {
     let chosen = if cli == Language::Auto { saved } else { cli };
     match chosen {
@@ -189,11 +189,11 @@ fn env_var(name: &str) -> Option<String> {
     env::var(name).ok()
 }
 
-/// 設定本行程的語言；必須在第一次呼叫 [`tr`] 或 [`tf`] 之前呼叫。
+/// Set the language of this process; must be called before the first [`tr`] or [`tf`].
 ///
-/// `lang` 是 [`Language::Auto`] 時採用儲存的設定。
+/// The saved setting is used when `lang` is [`Language::Auto`].
 pub fn init(lang: Language) {
-    // 讀取設定要在初始化翻譯表之前：錯誤訊息本身也會用到翻譯表
+    // Read the settings before initializing the translation table: error messages use the table too
     let saved = match lang {
         Language::Auto => config::language().unwrap_or_else(|e| {
             let error = format!("{e:#}");
@@ -205,24 +205,24 @@ pub fn init(lang: Language) {
     CATALOG.get_or_init(|| load(use_zh_tw(lang, saved, env_var)));
 }
 
-/// 目前語系的翻譯表；沒有呼叫過 [`init`] 時只看環境變數。
+/// Translation table for the current locale; uses only environment variables if [`init`] was not called.
 fn catalog() -> Option<&'static Catalog> {
     CATALOG.get_or_init(|| load(wants_zh_tw(env_var))).as_ref()
 }
 
-/// 翻譯字串；英文語系或沒有翻譯時回傳 `msgid`。
+/// Translate a string; returns `msgid` for English locales or missing translations.
 pub fn tr(msgid: &'static str) -> &'static str {
     catalog()
         .and_then(|catalog| catalog.get(msgid))
         .map_or(msgid, String::as_str)
 }
 
-/// 翻譯後把 `{key}` 換成對應的值。
+/// Translate, then replace `{key}` with the matching value.
 pub fn tf(msgid: &'static str, args: &[(&str, &str)]) -> String {
     fill(tr(msgid), args)
 }
 
-/// 只掃描一次，代入的值裡有大括號也不會再被取代。
+/// Scans only once, so braces in substituted values are not replaced again.
 fn fill(template: &str, args: &[(&str, &str)]) -> String {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
@@ -380,10 +380,10 @@ msgstr ""
     fn catalog_is_complete() {
         let template = entries(include_str!("../po/ma270u.pot"));
         let catalog = parse_po(ZH_TW);
-        assert!(template.len() > 1, "範本不可是空的");
+        assert!(template.len() > 1, "the template must not be empty");
         for entry in template.iter().filter(|e| !e.id.is_empty()) {
             let translated = catalog.get(&entry.id);
-            assert!(translated.is_some(), "缺少翻譯：{}", entry.id);
+            assert!(translated.is_some(), "missing translation: {}", entry.id);
             assert_eq!(
                 translated.map(|text| placeholders(text)),
                 Some(placeholders(&entry.id)),

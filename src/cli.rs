@@ -1,4 +1,4 @@
-//! 命令列介面。
+//! Command-line interface.
 
 use anyhow::{Context, Result, bail};
 
@@ -27,17 +27,17 @@ Usage:
 
 Controls:";
 
-/// `--lang` 的用法錯誤。
+/// Usage errors of `--lang`.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LangError {
-    /// 沒有接語言名稱。
+    /// No language name follows.
     Missing,
-    /// 不支援的語言名稱。
+    /// Unsupported language name.
     Invalid(String),
 }
 
 impl LangError {
-    /// 給使用者看的訊息。
+    /// Message for the user.
     pub fn message(&self) -> String {
         match self {
             Self::Missing => tr("--lang needs a value: auto, en or zh-TW").into(),
@@ -53,7 +53,7 @@ fn unsupported(value: &str) -> String {
     )
 }
 
-/// 取出子指令前的 `--lang`，回傳語言與剩下的參數；重複指定時以最後一個為準。
+/// Take `--lang` before the subcommand, returning the language and remaining arguments; the last one wins.
 pub fn split_lang(mut args: &[String]) -> Result<(Language, &[String]), LangError> {
     let mut lang = Language::Auto;
     while let Some((first, mut rest)) = args.split_first() {
@@ -227,7 +227,7 @@ fn windows() -> Result<()> {
     Ok(())
 }
 
-/// 執行命令列指令；`args` 不含程式名稱。
+/// Run a command-line command; `args` excludes the program name.
 pub fn run(args: &[String]) -> Result<()> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
@@ -257,7 +257,7 @@ mod tests {
         assert!(lookup("bogus").is_err());
         assert!(minute("25:00").is_err());
         assert!(run(&["bogus".into()]).is_err());
-        assert!(profile(&["save"]).is_err(), "缺少名稱");
+        assert!(profile(&["save"]).is_err(), "missing name");
     }
 
     fn split(args: &[&str]) -> Result<(Language, Vec<String>), LangError> {
@@ -291,8 +291,8 @@ mod tests {
         })
         .unwrap();
         assert_eq!(saved, Some(Language::ZhTw));
-        assert!(save_language("fr", |_| bail!("不應寫入")).is_err());
-        assert!(save_language("en", |_| bail!("寫入失敗")).is_err());
+        assert!(save_language("fr", |_| bail!("must not write")).is_err());
+        assert!(save_language("en", |_| bail!("write failed")).is_err());
         assert!(run(&["lang".into(), "en".into(), "x".into()]).is_err());
     }
 
