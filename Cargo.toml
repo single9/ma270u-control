@@ -1,0 +1,16 @@
+[package]
+name = "ma270u"
+version = "0.1.0"
+edition = "2024"
+description = "BenQ MA270U 螢幕控制工具（DDC/CI）"
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
+async-channel = "2"
+gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
+libc = "0.2"
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+lto = true
+strip = true
