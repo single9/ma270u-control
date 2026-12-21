@@ -1,145 +1,25 @@
 //! GTK 圖形介面；讀寫螢幕都在背景執行緒進行。
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::iter;
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::thread;
+use std::sync::Arc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use anyhow::{Error, Result};
+use anyhow::Error;
 use gtk::glib;
 
 use crate::automation::{Rules, format_time, parse_time};
 use crate::controls::{self, Choice, Control, Kind};
 use crate::monitor::{Monitor, Values};
 use crate::windows::Windows;
+use crate::worker::{self, Event, Job, Queue};
 use crate::{config, profiles};
 
 const APP_ID: &str = "local.ma270u.Control";
-
-enum Job {
-    Read,
-    Apply(Values),
-    /// 讀取目前設定並存成情境
-    Capture(String),
-}
-
-/// 背景執行緒的一件工作。
-enum Task {
-    Write(&'static str, i32),
-    Job(Job),
-}
-
-enum Event {
-    Values(Values),
-    Captured(String, Values),
-    Failed(Error),
-}
-
-#[derive(Default)]
-struct Tasks {
-    /// 同一項目只保留最後的值，拖曳滑桿時不會塞住
-    pending: Vec<(&'static str, i32)>,
-    jobs: VecDeque<Job>,
-}
-
-#[derive(Default)]
-struct Queue {
-    tasks: Mutex<Tasks>,
-    ready: Condvar,
-}
-
-impl Queue {
-    fn lock(&self) -> MutexGuard<'_, Tasks> {
-        self.tasks.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn write(&self, name: &'static str, value: i32) {
-        let mut t = self.lock();
-        match t.pending.iter_mut().find(|(n, _)| *n == name) {
-            Some(p) => p.1 = value,
-            None => t.pending.push((name, value)),
-        }
-        self.ready.notify_one();
-    }
-
-    fn submit(&self, job: Job) {
-        self.lock().jobs.push_back(job);
-        self.ready.notify_one();
-    }
-
-    /// 等待下一件工作；寫入優先於其他工作。
-    fn next(&self) -> Task {
-        let mut t = self.lock();
-        loop {
-            if !t.pending.is_empty() {
-                let (name, value) = t.pending.remove(0);
-                return Task::Write(name, value);
-            }
-            if let Some(job) = t.jobs.pop_front() {
-                return Task::Job(job);
-            }
-            t = self.ready.wait(t).unwrap_or_else(|e| e.into_inner());
-        }
-    }
-}
-
-fn perform(monitor: &mut Monitor, task: Task) -> Result<Option<Event>> {
-    match task {
-        Task::Write(name, value) => {
-            monitor.write(controls::get(name), value)?;
-            // 其他項目不會連帶改變別的設定，不必重新讀取
-            if !matches!(name, "mode" | "temp" | "gamma" | "bi") {
-                return Ok(None);
-            }
-            thread::sleep(Duration::from_millis(400));
-        }
-        Task::Job(Job::Read) => {}
-        Task::Job(Job::Apply(values)) => monitor.apply(&values)?,
-        Task::Job(Job::Capture(name)) => {
-            return Ok(Some(Event::Captured(name, monitor.capture()?)));
-        }
-    }
-    Ok(Some(Event::Values(monitor.read_all()?)))
-}
-
-/// 沿用已開啟的連線；第一次使用或連線失效後才重新尋找螢幕。
-fn connect(slot: &mut Option<Monitor>) -> Result<&mut Monitor> {
-    match slot {
-        Some(monitor) => Ok(monitor),
-        None => Ok(slot.insert(Monitor::open()?)),
-    }
-}
-
-fn worker(queue: &Queue, events: &async_channel::Sender<Event>) {
-    let mut monitor = None;
-    loop {
-        let task = queue.next();
-        let is_read = matches!(task, Task::Job(Job::Read));
-        let event = match connect(&mut monitor).and_then(|monitor| perform(monitor, task)) {
-            Ok(event) => event,
-            Err(e) => {
-                if is_read {
-                    // 螢幕可能換了接孔，下次重新尋找
-                    monitor = None;
-                } else {
-                    // 寫入失敗，畫面要回到螢幕的實際值
-                    queue.submit(Job::Read);
-                }
-                Some(Event::Failed(e))
-            }
-        };
-        if let Some(event) = event
-            && events.send_blocking(event).is_err()
-        {
-            return;
-        }
-    }
-}
 
 enum Widget {
     Scale(gtk::Scale),
@@ -207,17 +87,15 @@ impl Ui {
     /// 讀到螢幕設定之前不開放操作。
     fn start_worker(self: &Rc<Self>) {
         self.stack.set_sensitive(false);
-        let (tx, rx) = async_channel::unbounded();
-        let queue = self.queue.clone();
-        thread::spawn(move || worker(&queue, &tx));
         let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            while let Ok(event) = rx.recv().await {
-                let Some(ui) = weak.upgrade() else { break };
+        let handle = move |event| match weak.upgrade() {
+            Some(ui) => {
                 ui.handle(event);
+                true
             }
-        });
-        self.queue.submit(Job::Read);
+            None => false,
+        };
+        worker::start(&self.queue, Monitor::read_all, handle, || {});
     }
 
     fn handle(self: &Rc<Self>, event: Event) {
@@ -404,7 +282,7 @@ impl Ui {
             return;
         }
         let result = if is_wanted {
-            config::launch(&["tray"])
+            config::launch(&["tray"], || {})
         } else {
             config::stop_daemon()
         };
@@ -629,7 +507,7 @@ impl Ui {
 
     fn show(&self, values: &Values) {
         self.is_loading.set(true);
-        let pending: Vec<_> = self.queue.lock().pending.iter().map(|(n, _)| *n).collect();
+        let pending = self.queue.pending_names();
         for (name, widget) in self.widgets.borrow().iter() {
             if pending.contains(name) {
                 continue;
@@ -776,6 +654,8 @@ fn add_suffixes(
 
 /// 開啟視窗；已經開啟時把它帶到最前面。
 pub fn run() -> ExitCode {
+    // 視窗類別 (WM_CLASS) 取自程式名稱，用來辨識自己的視窗
+    glib::set_prgname(Some(APP_ID));
     let app = adw::Application::builder().application_id(APP_ID).build();
     // 視窗存在期間要有人持有 Ui，各個 callback 只拿弱參考
     let current: Rc<RefCell<Option<Rc<Ui>>>> = Rc::default();
@@ -798,21 +678,10 @@ pub fn run() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
     use std::time::Instant;
 
     use super::*;
-
-    #[test]
-    fn queue_coalesces_and_prioritises_writes() {
-        let q = Queue::default();
-        q.submit(Job::Read);
-        q.write("brightness", 1);
-        q.write("contrast", 5);
-        q.write("brightness", 9);
-        assert!(matches!(q.next(), Task::Write("brightness", 9)));
-        assert!(matches!(q.next(), Task::Write("contrast", 5)));
-        assert!(matches!(q.next(), Task::Job(Job::Read)));
-    }
 
     /// 需要桌面環境與螢幕，所以預設略過：
     /// `MA270U_DRY_RUN=1 cargo test gui_flow -- --ignored --nocapture`
@@ -832,7 +701,7 @@ mod tests {
         let ui = Ui::build(&app);
         ui.window.present();
         wait_until("讀到螢幕設定", || ui.stack.is_sensitive());
-        assert!(ui.queue.lock().pending.is_empty(), "載入時不可觸發寫入");
+        assert!(!ui.queue.has_pending(), "載入時不可觸發寫入");
         check_writes(&ui);
 
         // 自動化分頁：設定檔裡的規則要能新增與刪除

@@ -6,7 +6,7 @@ use crate::automation::{Rules, format_time, parse_mode, parse_time};
 use crate::controls::{self, CONTROLS, Control, Kind};
 use crate::monitor::Monitor;
 use crate::windows::Windows;
-use crate::{daemon, profiles};
+use crate::{daemon, panel, profiles};
 
 const USAGE: &str = "\
 BenQ MA270U 控制工具；不帶參數會開啟圖形介面
@@ -17,6 +17,7 @@ BenQ MA270U 控制工具；不帶參數會開啟圖形介面
   ma270u profile list
   ma270u profile save|apply|delete 名稱
   ma270u tray                       背景程式：系統匣圖示與自動切換
+  ma270u panel                      在游標旁開啟亮度小面板，可綁定快速鍵
   ma270u schedule [add 22:00 情境 | delete 22:00]
   ma270u app [add 程式 色彩模式 | delete 程式]
   ma270u windows                    列出開啟中的程式名稱，供 app 使用
@@ -164,6 +165,7 @@ pub fn run(args: &[String]) -> Result<()> {
         ["schedule", rest @ ..] => schedule(rest)?,
         ["app", rest @ ..] => app(rest)?,
         ["tray"] => daemon::run()?,
+        ["panel"] => panel::run()?,
         ["windows"] => windows()?,
         _ => unknown()?,
     }

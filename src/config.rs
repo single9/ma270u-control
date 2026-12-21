@@ -68,8 +68,8 @@ fn current_exe() -> Result<PathBuf> {
         .context("找不到程式路徑")
 }
 
-/// 啟動自己的另一個行程，不受目前視窗關閉影響。
-pub fn launch(args: &[&str]) -> Result<()> {
+/// 啟動自己的另一個行程，不受目前視窗關閉影響；它結束時呼叫 `on_exit`。
+pub fn launch(args: &[&str], on_exit: impl FnOnce() + Send + 'static) -> Result<()> {
     let mut child = Command::new(current_exe()?)
         .args(args)
         .stdin(Stdio::null())
@@ -77,8 +77,13 @@ pub fn launch(args: &[&str]) -> Result<()> {
         .process_group(0)
         .spawn()
         .context("無法啟動程式")?;
-    // 回收子行程，避免留下殭屍行程
-    thread::spawn(move || child.wait());
+    // 一定要等待子行程，否則會留下殭屍行程
+    thread::spawn(move || {
+        if let Err(e) = child.wait() {
+            eprintln!("無法等待子行程：{e}");
+        }
+        on_exit();
+    });
     Ok(())
 }
 
@@ -201,8 +206,13 @@ impl Drop for TempDir {
 #[cfg(test)]
 mod tests {
     use std::os::unix::process::ExitStatusExt;
+    use std::sync::{Mutex, PoisonError};
 
     use super::*;
+
+    /// 建立子行程的瞬間會複製檔案描述子，讓別的測試剛放開的鎖仍被持有，
+    /// 所以用到鎖或子行程的測試不能同時執行。
+    static LOCK_TESTS: Mutex<()> = Mutex::new(());
 
     #[test]
     fn json_errors_are_reported() {
@@ -222,6 +232,7 @@ mod tests {
 
     #[test]
     fn lock_is_exclusive_and_released() {
+        let _guard = LOCK_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
         let dir = TempDir::new("lock");
         let path = dir.0.join("lock");
         assert_eq!(lock_owner(&path), None, "檔案不存在");
@@ -238,6 +249,7 @@ mod tests {
 
     #[test]
     fn stop_terminates_only_a_live_owner() {
+        let _guard = LOCK_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
         let dir = TempDir::new("stop");
         let path = dir.0.join("lock");
         let mut child = Command::new("sleep").arg("60").spawn().unwrap();

@@ -277,6 +277,9 @@ pub const PROFILE_KEYS: &[&str] = &[
     "lowblue",
 ];
 
+/// 系統匣小面板上的滑桿。
+pub const QUICK_KEYS: &[&str] = &["brightness", "lowblue", "volume"];
+
 /// 依名稱尋找；用於使用者輸入與設定檔。
 pub fn find(name: &str) -> Option<&'static Control> {
     CONTROLS.iter().find(|c| c.name == name)
@@ -444,7 +447,12 @@ mod tests {
                 );
             }
         }
-        assert!(PROFILE_KEYS.iter().all(|k| find(k).is_some()));
+        assert!(
+            PROFILE_KEYS
+                .iter()
+                .chain(QUICK_KEYS)
+                .all(|k| find(k).is_some())
+        );
     }
 
     #[test]

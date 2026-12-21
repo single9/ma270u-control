@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyError;
-use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt, Window};
+use x11rb::protocol::xproto::{Atom, AtomEnum, ConfigureWindowAux, ConnectionExt, Window};
 use x11rb::rust_connection::RustConnection;
 
 /// 與 X11 伺服器的連線。
@@ -12,6 +12,7 @@ pub struct Windows {
     root: Window,
     active: Atom,
     clients: Atom,
+    work_area: Atom,
 }
 
 impl Windows {
@@ -27,11 +28,13 @@ impl Windows {
             |name: &[u8]| -> Result<Atom> { Ok(conn.intern_atom(false, name)?.reply()?.atom) };
         let active = atom(b"_NET_ACTIVE_WINDOW")?;
         let clients = atom(b"_NET_CLIENT_LIST")?;
+        let work_area = atom(b"_NET_WORKAREA")?;
         Ok(Self {
             conn,
             root,
             active,
             clients,
+            work_area,
         })
     }
 
@@ -75,6 +78,44 @@ impl Windows {
         Ok(Some(self.classes(w)?).filter(|c| !c.is_empty()))
     }
 
+    /// 把指定類別的視窗移到游標旁；視窗還沒出現時回傳 `false`。
+    pub fn move_to_pointer(&self, class: &str) -> Result<bool> {
+        let mut windows = self.list(self.clients)?.into_iter();
+        let Some(window) = windows.find(|w| {
+            self.classes(*w)
+                .is_ok_and(|list| list.iter().any(|c| c == class))
+        }) else {
+            return Ok(false);
+        };
+        let size = self.conn.get_geometry(window)?.reply()?;
+        let pointer = self.conn.query_pointer(self.root)?.reply()?;
+        let (left, width, top, height) = self.work_area()?;
+        let x = popup_origin(pointer.root_x.into(), size.width.into(), left, width);
+        let y = popup_origin(pointer.root_y.into(), size.height.into(), top, height);
+        let place = ConfigureWindowAux::new().x(x).y(y);
+        self.conn.configure_window(window, &place)?.check()?;
+        Ok(true)
+    }
+
+    /// 扣除桌面面板後的可用範圍：左、寬、上、高。
+    fn work_area(&self) -> Result<(i32, i32, i32, i32)> {
+        let reply = self
+            .conn
+            .get_property(false, self.root, self.work_area, AtomEnum::CARDINAL, 0, 4)?
+            .reply()?;
+        let values: Vec<i32> = reply
+            .value32()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| i32::try_from(v).ok())
+            .collect();
+        if let [left, top, width, height] = *values.as_slice() {
+            return Ok((left, width, top, height));
+        }
+        let root = self.conn.get_geometry(self.root)?.reply()?;
+        Ok((0, root.width.into(), 0, root.height.into()))
+    }
+
     /// 目前開啟的程式，不重複。
     pub fn open_classes(&self) -> Vec<String> {
         let mut out: Vec<String> = self
@@ -86,5 +127,24 @@ impl Windows {
         out.sort_by_key(|s| s.to_lowercase());
         out.dedup();
         out
+    }
+}
+
+/// 以游標為中心放置，超出可用範圍時往內移；在面板上點選時會剛好貼著面板。
+fn popup_origin(pointer: i32, size: i32, start: i32, length: i32) -> i32 {
+    let last = start.saturating_add(length).saturating_sub(size);
+    pointer.saturating_sub(size / 2).min(last).max(start)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popup_stays_inside_the_work_area() {
+        assert_eq!(popup_origin(1000, 400, 0, 3840), 800);
+        assert_eq!(popup_origin(3830, 400, 0, 3840), 3440, "右側面板");
+        assert_eq!(popup_origin(15, 200, 40, 2120), 40, "上方面板");
+        assert_eq!(popup_origin(50, 500, 0, 300), 0, "比可用範圍大");
     }
 }

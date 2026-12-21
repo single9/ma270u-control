@@ -18,11 +18,21 @@ use crate::windows::Windows;
 use crate::{config, profiles};
 
 const TICK: Duration = Duration::from_secs(1);
+/// 選單裡的亮度選項
+const BRIGHTNESS_LEVELS: [i32; 6] = [100, 75, 50, 25, 10, 0];
+/// 本工具視窗的類別開頭
+const OWN_CLASS: &str = "local.ma270u.";
 /// 找不到螢幕時的重試間隔
 const RETRY: Duration = Duration::from_secs(30);
 
 enum Command {
+    /// 相對調整
     Brightness(i32),
+    SetBrightness(i32),
+    /// 開啟亮度小面板
+    Panel,
+    /// 其他程式改了設定，重新讀取亮度
+    Refresh,
     Profile(String),
     Mode(i32),
     Pause(bool),
@@ -91,14 +101,14 @@ impl ksni::Tray for Icon {
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
             title: match self.brightness {
-                Some(v) => format!("MA270U 亮度 {v} (滾輪可調整)"),
+                Some(v) => format!("MA270U 亮度 {v} (點一下或用滾輪調整)"),
                 None => "MA270U：未連線".into(),
             },
             ..Default::default()
         }
     }
     fn activate(&mut self, _x: i32, _y: i32) {
-        self.send(Command::Open);
+        self.send(Command::Panel);
     }
     fn scroll(&mut self, delta: i32, orientation: Orientation) {
         if orientation == Orientation::Vertical && delta != 0 {
@@ -112,9 +122,11 @@ impl ksni::Tray for Icon {
             profiles.map(|name| item(name.clone(), move || Command::Profile(name.clone())));
         let modes = controls::modes().iter();
         let modes = modes.map(|mode| item(mode.label, || Command::Mode(mode.value)));
+        let levels = BRIGHTNESS_LEVELS.iter();
+        let levels = levels.map(|level| item(level.to_string(), || Command::SetBrightness(*level)));
         vec![
-            item("調亮 10", || Command::Brightness(10)),
-            item("調暗 10", || Command::Brightness(-10)),
+            item("調整亮度與音量…", || Command::Panel),
+            submenu("亮度", levels.collect()),
             MenuItem::Separator,
             submenu("情境", profiles.collect()),
             submenu("色彩模式", modes.collect()),
@@ -175,6 +187,10 @@ impl Screen {
         self.with(|m| m.read(controls::get("brightness")))
             .ok()
             .flatten()
+    }
+
+    fn set_brightness(&mut self, level: i32) -> Result<()> {
+        self.with(|monitor| monitor.write(controls::get("brightness"), level))
     }
 
     fn adjust_brightness(&mut self, delta: i32) -> Result<()> {
@@ -296,6 +312,7 @@ impl FileTimes {
 }
 
 struct Daemon {
+    tx: Sender<Command>,
     tray: Handle<Icon>,
     windows: Option<Windows>,
     screen: Screen,
@@ -312,7 +329,7 @@ impl Daemon {
         let mut screen = Screen::default();
         let files = FileTimes::now();
         let icon = Icon {
-            tx,
+            tx: tx.clone(),
             brightness: screen.brightness(),
             profiles: profiles::names().unwrap_or_else(|e| warn_default(&e)),
             is_paused: false,
@@ -324,6 +341,7 @@ impl Daemon {
             .context("無法建立系統匣圖示")?;
         let rules = Rules::load().unwrap_or_else(|e| warn_default(&e));
         Ok(Self {
+            tx,
             tray,
             windows: Windows::connect()
                 .inspect_err(|e| eprintln!("{e:#}，不會依程式切換模式"))
@@ -347,6 +365,14 @@ impl Daemon {
         }
     }
 
+    fn open_panel(&self) -> Result<()> {
+        let tx = self.tx.clone();
+        config::launch(&["panel"], move || {
+            // 背景程式已結束時不需要更新
+            let _ = tx.send(Command::Refresh);
+        })
+    }
+
     fn show_brightness(&mut self) {
         let brightness = self.screen.brightness();
         self.tray.update(|icon| icon.brightness = brightness);
@@ -367,7 +393,10 @@ impl Daemon {
                     self.is_paused = is_paused;
                     Ok(())
                 }
-                Command::Open => config::launch(&[]),
+                Command::SetBrightness(level) => self.screen.set_brightness(level),
+                Command::Panel => self.open_panel(),
+                Command::Refresh => Ok(()),
+                Command::Open => config::launch(&[], || {}),
                 Command::Quit => return ControlFlow::Break(()),
             };
             self.report(result);
@@ -409,8 +438,9 @@ impl Daemon {
         let Some(windows) = &self.windows else {
             return Ok(());
         };
-        // 點選面板或桌面時沒有使用中的視窗，維持原狀
-        if let Some(classes) = windows.focused().context("X11 連線中斷")? {
+        // 點選桌面或本工具的視窗時維持原狀，否則調整亮度會被當成離開程式
+        let focused = windows.focused().context("X11 連線中斷")?;
+        if let Some(classes) = focused.filter(|classes| !is_own_window(classes)) {
             self.wanted = self.engine.rules.mode_for(&classes);
         }
         Ok(())
@@ -439,6 +469,10 @@ impl Daemon {
         self.report(result);
         Ok(())
     }
+}
+
+fn is_own_window(classes: &[String]) -> bool {
+    classes.iter().any(|class| class.starts_with(OWN_CLASS))
 }
 
 /// 設定檔有問題時仍要能啟動，先用空的內容。
@@ -510,6 +544,26 @@ mod tests {
         r.set_slot(420, "日");
         r.set_slot(1320, "夜");
         r
+    }
+
+    #[test]
+    fn own_windows_are_recognised() {
+        assert!(is_own_window(&[
+            "ma270u".into(),
+            "local.ma270u.Panel".into()
+        ]));
+        assert!(!is_own_window(&["mpv".into()]));
+        assert!(!is_own_window(&[]));
+    }
+
+    #[test]
+    fn brightness_levels_are_allowed() {
+        let control = controls::get("brightness");
+        assert!(
+            BRIGHTNESS_LEVELS
+                .iter()
+                .all(|level| control.encode(*level).is_some())
+        );
     }
 
     #[test]

@@ -6,8 +6,10 @@ mod daemon;
 mod ddc;
 mod gui;
 mod monitor;
+mod panel;
 mod profiles;
 mod windows;
+mod worker;
 
 use std::process::ExitCode;
 

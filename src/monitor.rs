@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use crate::controls::{self, CONTROLS, Control, HDR, PROFILE_KEYS};
+use crate::controls::{self, CONTROLS, Control, HDR, PROFILE_KEYS, QUICK_KEYS};
 use crate::ddc::{self, Bus, Reply};
 
 /// 項目名稱對應的值。
@@ -95,6 +95,11 @@ impl Monitor {
     /// 讀取目前模式支援的所有項目。
     pub fn read_all(&mut self) -> Result<Values> {
         self.read_many(CONTROLS)
+    }
+
+    /// 只讀取小面板上的項目，比讀取全部快得多。
+    pub fn read_quick(&mut self) -> Result<Values> {
+        self.read_many(QUICK_KEYS.iter().map(|name| controls::get(name)))
     }
 
     /// 寫入並讀回確認；螢幕沒有接受時回傳錯誤。
