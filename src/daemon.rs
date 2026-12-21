@@ -29,7 +29,7 @@ enum Command {
     /// 相對調整
     Brightness(i32),
     SetBrightness(i32),
-    /// 開啟亮度小面板
+    /// 開啟小面板
     Panel,
     /// 其他程式改了設定，重新讀取亮度
     Refresh,
@@ -101,7 +101,7 @@ impl ksni::Tray for Icon {
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
             title: match self.brightness {
-                Some(v) => format!("MA270U 亮度 {v} (點一下或用滾輪調整)"),
+                Some(v) => format!("MA270U 亮度 {v} (點一下開啟面板，滾輪調整亮度)"),
                 None => "MA270U：未連線".into(),
             },
             ..Default::default()
@@ -125,7 +125,7 @@ impl ksni::Tray for Icon {
         let levels = BRIGHTNESS_LEVELS.iter();
         let levels = levels.map(|level| item(level.to_string(), || Command::SetBrightness(*level)));
         vec![
-            item("調整亮度與音量…", || Command::Panel),
+            item("開啟小面板", || Command::Panel),
             submenu("亮度", levels.collect()),
             MenuItem::Separator,
             submenu("情境", profiles.collect()),
@@ -389,10 +389,7 @@ impl Daemon {
                 }
                 Command::Profile(name) => self.screen.apply_profile(&name),
                 Command::Mode(mode) => self.screen.set_mode(mode),
-                Command::Pause(is_paused) => {
-                    self.is_paused = is_paused;
-                    Ok(())
-                }
+                Command::Pause(is_paused) => config::set_paused(is_paused),
                 Command::SetBrightness(level) => self.screen.set_brightness(level),
                 Command::Panel => self.open_panel(),
                 Command::Refresh => Ok(()),
@@ -419,6 +416,15 @@ impl Daemon {
         if files.rules != old.rules {
             let result = self.reload_rules();
             self.report(result);
+        }
+    }
+
+    /// 小面板也能暫停自動切換，選單的勾選要跟著更新。
+    fn sync_pause(&mut self) {
+        let is_paused = config::is_paused();
+        if is_paused != self.is_paused {
+            self.is_paused = is_paused;
+            self.tray.update(|icon| icon.is_paused = is_paused);
         }
     }
 
@@ -463,6 +469,7 @@ impl Daemon {
     /// 每秒執行一次；回傳錯誤時應結束程式。
     fn tick(&mut self) -> Result<()> {
         self.reload_files();
+        self.sync_pause();
         // 登出後不要殘留，否則下次登入會無法啟動
         self.detect_app()?;
         let result = self.run_rules();
@@ -484,6 +491,8 @@ fn warn_default<T: Default>(e: &anyhow::Error) -> T {
 /// 執行背景程式，直到使用者結束或登出。
 pub fn run() -> Result<()> {
     let _lock = config::acquire_daemon_lock()?;
+    // 重新啟動後一律恢復自動切換
+    config::set_paused(false)?;
     let (tx, rx) = mpsc::channel();
     let mut daemon = Daemon::new(tx)?;
     let mut next_tick = Instant::now();

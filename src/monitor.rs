@@ -1,6 +1,7 @@
 //! 以項目名稱讀寫螢幕，負責白名單檢查與寫入後驗證。
 
 use std::collections::BTreeMap;
+use std::iter;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -99,7 +100,8 @@ impl Monitor {
 
     /// 只讀取小面板上的項目，比讀取全部快得多。
     pub fn read_quick(&mut self) -> Result<Values> {
-        self.read_many(QUICK_KEYS.iter().map(|name| controls::get(name)))
+        let names = iter::once(&"mode").chain(QUICK_KEYS);
+        self.read_many(names.map(|name| controls::get(name)))
     }
 
     /// 寫入並讀回確認；螢幕沒有接受時回傳錯誤。

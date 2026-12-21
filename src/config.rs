@@ -87,10 +87,40 @@ pub fn launch(args: &[&str], on_exit: impl FnOnce() + Send + 'static) -> Result<
     Ok(())
 }
 
-fn lock_path() -> PathBuf {
+/// 登出後會自動清空的目錄。
+fn runtime_path(file: &str) -> PathBuf {
     env::var_os("XDG_RUNTIME_DIR")
         .map_or_else(env::temp_dir, PathBuf::from)
-        .join("ma270u-tray.lock")
+        .join(file)
+}
+
+fn lock_path() -> PathBuf {
+    runtime_path("ma270u-tray.lock")
+}
+
+/// 標記檔存在就代表暫停，讓小面板與背景程式共用狀態。
+fn pause_path() -> PathBuf {
+    runtime_path("ma270u-paused")
+}
+
+fn set_marker(path: &Path, is_set: bool) -> io::Result<()> {
+    if is_set {
+        return File::create(path).map(drop);
+    }
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// 自動切換是否暫停。
+pub fn is_paused() -> bool {
+    pause_path().exists()
+}
+
+/// 暫停或繼續自動切換。
+pub fn set_paused(is_paused: bool) -> Result<()> {
+    set_marker(&pause_path(), is_paused).context("無法變更暫停狀態")
 }
 
 fn acquire_lock(path: &Path) -> Result<File> {
@@ -264,6 +294,17 @@ mod tests {
         held.try_lock().unwrap();
         stop_owner(&path).unwrap();
         assert_eq!(child.wait().unwrap().signal(), Some(Signal::TERM.as_raw()));
+    }
+
+    #[test]
+    fn marker_can_be_set_repeatedly() {
+        let dir = TempDir::new("marker");
+        let path = dir.0.join("paused");
+        for is_set in [false, true, true, false, false] {
+            set_marker(&path, is_set).unwrap();
+            assert_eq!(path.exists(), is_set);
+        }
+        assert!(set_marker(&path.join("x/y"), true).is_err(), "目錄不存在");
     }
 
     #[test]

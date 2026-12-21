@@ -17,7 +17,7 @@ BenQ MA270U 控制工具；不帶參數會開啟圖形介面
   ma270u profile list
   ma270u profile save|apply|delete 名稱
   ma270u tray                       背景程式：系統匣圖示與自動切換
-  ma270u panel                      在游標旁開啟亮度小面板，可綁定快速鍵
+  ma270u panel                      在游標旁開啟小面板，可綁定快速鍵
   ma270u schedule [add 22:00 情境 | delete 22:00]
   ma270u app [add 程式 色彩模式 | delete 程式]
   ma270u windows                    列出開啟中的程式名稱，供 app 使用
