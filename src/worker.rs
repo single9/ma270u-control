@@ -32,6 +32,8 @@ pub enum Event {
     Values(Values),
     Captured(String, Values),
     Failed(Error),
+    /// 耗時的工作開始 (`true`) 或結束 (`false`)
+    Busy(bool),
 }
 
 #[derive(Default)]
@@ -96,6 +98,15 @@ impl Queue {
     }
 }
 
+/// 耗時到需要顯示忙碌指示的工作；拖曳滑桿的快速寫入不算。
+fn is_slow(task: &Task) -> bool {
+    match task {
+        Task::Job(Job::Read | Job::Apply(_) | Job::Capture(_)) => true,
+        Task::Job(Job::Stop) => false,
+        Task::Write(name, _) => matches!(*name, "mode" | "scale" | "temp" | "gamma" | "bi"),
+    }
+}
+
 /// 決定重新讀取時要讀哪些項目。
 pub type Reader = fn(&mut Monitor) -> Result<Values>;
 
@@ -126,6 +137,25 @@ fn connect(slot: &mut Option<Monitor>) -> Result<&mut Monitor> {
     }
 }
 
+/// 執行一件工作，回傳要通知介面的結果。
+fn run(queue: &Queue, monitor: &mut Option<Monitor>, task: Task, read: Reader) -> Option<Event> {
+    let is_read = matches!(task, Task::Job(Job::Read));
+    match connect(monitor).and_then(|monitor| perform(monitor, task, read)) {
+        Ok(event) => event,
+        Err(e) => {
+            if is_read {
+                // 螢幕可能換了接孔，下次重新尋找
+                *monitor = None;
+            } else {
+                // 寫入失敗，畫面要回到螢幕的實際值
+                queue.submit(Job::Read);
+            }
+            Some(Event::Failed(e))
+        }
+    }
+}
+
+/// 逐一處理工作，直到收到 `Job::Stop` 或介面不再接收結果。
 fn worker(queue: &Queue, events: &async_channel::Sender<Event>, read: Reader) {
     let mut monitor = None;
     loop {
@@ -133,23 +163,16 @@ fn worker(queue: &Queue, events: &async_channel::Sender<Event>, read: Reader) {
         if matches!(task, Task::Job(Job::Stop)) {
             return;
         }
-        let is_read = matches!(task, Task::Job(Job::Read));
-        let event = match connect(&mut monitor).and_then(|monitor| perform(monitor, task, read)) {
-            Ok(event) => event,
-            Err(e) => {
-                if is_read {
-                    // 螢幕可能換了接孔，下次重新尋找
-                    monitor = None;
-                } else {
-                    // 寫入失敗，畫面要回到螢幕的實際值
-                    queue.submit(Job::Read);
-                }
-                Some(Event::Failed(e))
-            }
-        };
-        if let Some(event) = event
+        let is_slow = is_slow(&task);
+        if is_slow && events.send_blocking(Event::Busy(true)).is_err() {
+            return;
+        }
+        if let Some(event) = run(queue, &mut monitor, task, read)
             && events.send_blocking(event).is_err()
         {
+            return;
+        }
+        if is_slow && events.send_blocking(Event::Busy(false)).is_err() {
             return;
         }
     }
@@ -202,5 +225,21 @@ mod tests {
         assert!(matches!(q.next(), Task::Write("brightness", 9)));
         assert!(!q.has_pending());
         assert!(matches!(q.next(), Task::Job(Job::Stop)));
+    }
+
+    #[test]
+    fn only_slow_tasks_show_busy() {
+        let jobs = [
+            Job::Read,
+            Job::Apply(Values::new()),
+            Job::Capture("工作".into()),
+        ];
+        assert!(jobs.into_iter().all(|job| is_slow(&Task::Job(job))));
+        for name in ["mode", "scale", "temp", "gamma", "bi"] {
+            assert!(is_slow(&Task::Write(name, 0)), "{name}");
+        }
+        assert!(!is_slow(&Task::Write("brightness", 50)));
+        assert!(!is_slow(&Task::Write("volume", 10)));
+        assert!(!is_slow(&Task::Job(Job::Stop)));
     }
 }

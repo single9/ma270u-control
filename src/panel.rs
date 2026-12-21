@@ -23,6 +23,7 @@ struct Panel {
     modes: Vec<(i32, gtk::ToggleButton)>,
     current_mode: Cell<Option<i32>>,
     status: gtk::Label,
+    spinner: gtk::Spinner,
     /// 更新畫面時不可觸發寫入
     is_loading: Cell<bool>,
     queue: Arc<Queue>,
@@ -57,6 +58,10 @@ impl Panel {
                 .max_width_chars(30)
                 .visible(false)
                 .build(),
+            spinner: gtk::Spinner::builder()
+                .halign(gtk::Align::End)
+                .visible(false)
+                .build(),
             is_loading: Cell::new(false),
             queue: Arc::new(Queue::default()),
         });
@@ -77,7 +82,7 @@ impl Panel {
             content.append(&self.pause_row());
         }
         content.append(&self.status);
-        content.append(&self.settings_button());
+        content.append(&self.bottom_row());
     }
 
     fn grid(&self) -> gtk::Grid {
@@ -94,6 +99,15 @@ impl Panel {
             grid.attach(scale, 1, row, 1, 1);
         }
         grid
+    }
+
+    /// 忙碌指示疊在右側，「更多設定」維持置中。
+    fn bottom_row(self: &Rc<Self>) -> gtk::Overlay {
+        let row = gtk::Overlay::builder()
+            .child(&self.settings_button())
+            .build();
+        row.add_overlay(&self.spinner);
+        row
     }
 
     fn settings_button(self: &Rc<Self>) -> gtk::Button {
@@ -238,6 +252,10 @@ impl Panel {
                 Event::Values(values) => panel.show(&values),
                 Event::Failed(e) => panel.show_status(&format!("{e:#}")),
                 Event::Captured(..) => {}
+                Event::Busy(is_busy) => {
+                    panel.spinner.set_spinning(is_busy);
+                    panel.spinner.set_visible(is_busy);
+                }
             }
             true
         };

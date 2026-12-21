@@ -36,6 +36,7 @@ struct Ui {
     auto_page: adw::PreferencesPage,
     auto_groups: RefCell<Vec<adw::PreferencesGroup>>,
     widgets: RefCell<HashMap<&'static str, Widget>>,
+    spinner: gtk::Spinner,
     /// 更新畫面時不可觸發寫入
     is_loading: Cell<bool>,
     queue: Arc<Queue>,
@@ -47,13 +48,14 @@ impl Ui {
         let stack = adw::ViewStack::new();
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&stack));
+        let spinner = gtk::Spinner::builder().visible(false).build();
         let ui = Rc::new(Self {
             window: adw::ApplicationWindow::builder()
                 .application(app)
                 .title("MA270U 控制")
                 .default_width(600)
                 .default_height(760)
-                .content(&frame(&queue, &stack, &toasts))
+                .content(&frame(&queue, &spinner, &stack, &toasts))
                 .build(),
             stack,
             toasts,
@@ -62,6 +64,7 @@ impl Ui {
             auto_page: adw::PreferencesPage::new(),
             auto_groups: RefCell::default(),
             widgets: RefCell::default(),
+            spinner,
             is_loading: Cell::new(false),
             queue,
         });
@@ -102,6 +105,10 @@ impl Ui {
         match event {
             Event::Values(v) => self.show(&v),
             Event::Failed(e) => self.show_error(&e),
+            Event::Busy(is_busy) => {
+                self.spinner.set_spinning(is_busy);
+                self.spinner.set_visible(is_busy);
+            }
             Event::Captured(name, values) => match profiles::put(&name, values) {
                 Ok(()) => self.refresh_profiles(),
                 Err(e) => self.show_error(&e),
@@ -609,6 +616,7 @@ fn button(label: &str) -> gtk::Button {
 /// 標題列、分頁切換與內容。
 fn frame(
     queue: &Arc<Queue>,
+    spinner: &gtk::Spinner,
     stack: &adw::ViewStack,
     content: &impl IsA<gtk::Widget>,
 ) -> adw::ToolbarView {
@@ -620,6 +628,7 @@ fn frame(
     reload.connect_clicked(move |_| queue.submit(Job::Read));
     let header = adw::HeaderBar::new();
     header.pack_start(&reload);
+    header.pack_start(spinner);
     let tabs = adw::InlineViewSwitcher::builder()
         .stack(stack)
         .halign(gtk::Align::Center)
