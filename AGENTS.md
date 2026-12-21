@@ -1,36 +1,53 @@
-# 開發規範
+# ma270u-control
+
+BenQ MA270U 的 Linux 控制工具。程式結構與已知限制見 `README.md`。
+
+## 實機安全
+
+`cargo test` 不會碰到螢幕；`ma270u set`、`profile apply` 和 `tray` 會直接改變使用者正在看的畫面。
+
+- 測介面或指令流程時，設定 `MA270U_DRY_RUN=1`，只印出要寫入的值。
+- 需要實機寫入時，先用 `ma270u get` 存下所有值，測完逐項還原，再比對前後輸出。智慧調光 (`bi`) 開啟時亮度會自行漂移，亮度不同不代表還原失敗。
+- `input` 和 `usbc-config` 可能讓畫面消失或 USB 裝置斷線，寫入前先徵得使用者同意。
+- 把 `XDG_CONFIG_HOME` 指到暫存目錄，保護使用者的情境與自動化規則。`tray` 只能執行一份，先確認使用者沒有正在使用。
+
+介面流程測試需要桌面與螢幕，預設略過。修改 `src/gui.rs` 後執行：
+
+```bash
+XDG_CONFIG_HOME=$(mktemp -d) MA270U_DRY_RUN=1 cargo test gui_flow -- --ignored --nocapture
+```
+
+## 新增螢幕設定
+
+VCP 碼必須有來源 (官方對照表或實機驗證)，推測的值要在標籤和 `README.md` 標明。螢幕會默默丟棄不接受的寫入，所以一律透過 `Monitor::write` 寫入並讀回確認。
 
 ## Rust
 
-Rust 規範沿用 ertangle 專案的 `docs/agents/rust-conventions.md`，重點如下：
+lint 已強制不用 `unsafe` 和不可 panic。lint 管不到的部分：
 
-- **不可 panic：** production 程式碼不使用 `unwrap`、`expect`、`panic!`、`unreachable!` 或索引存取。確定不會失敗的情況才用 `#[expect(clippy::<lint>, reason = "...")]`，不用 `#[allow]`。
-- **不用 `unsafe`：** `Cargo.toml` 已設為 `forbid`，需要系統呼叫時使用 `rustix`、`i2cdev` 或標準函式庫。
-- **錯誤處理：** 使用 `anyhow`，並以 `.context()` 說明在做什麼時失敗。不要用 `let _ =` 丟棄 `Result`，除非註解說明原因。
-- **函式：** 只做一件事，不超過約 40 行；公開項目要有 Rustdoc，註解說明「為什麼」。
-- **測試：** 行為修改要補單元測試，包含錯誤路徑。不用 `sleep` 決定先後順序；路徑等環境資訊用參數傳入。
-- **相依性：** 新增時在 commit 說明原因。
+- 例外用 `#[expect(clippy::<lint>, reason = "...")]`，限縮到單一函式。
+- 錯誤用 `anyhow`，以 `.context()` 說明在做什麼時失敗。刻意忽略的 `Result` 要註解原因。
+- 函式約 40 行以內；公開項目寫 Rustdoc。
+- 行為修改要補單元測試，包含錯誤路徑。等待明確的條件而不是固定時間；路徑等環境資訊用參數傳入。
+- 新增相依套件時，在 commit 說明原因。
+
+審查程式碼或遇到上面沒涵蓋的情況時，讀完整規範 `../ertangle/docs/agents/rust-conventions.md`。
 
 ## 中文
 
-文件、註解與介面文字沿用 ertangle 專案的 `.agents/skills/taiwanese-tech-writing/SKILL.md`，重點如下：
+文件、註解與介面文字使用台灣正體中文：
 
-- **括號：** 一律使用半形 `(` 與 `)`，左括號前留一個半形空格，內側不留空格。
-- **標點：** 中文句子使用全形逗號、句號、冒號與分號，引號使用「」與『』。
-- **間距：** 中文與英文、數字、行內程式碼之間留一個半形空格，標點旁不留。
-- **用語：** 使用台灣慣用的技術詞彙，例如程式碼、執行緒、預設、支援、相依性、介面、佇列、逾時。
-- **反引號：** 文件與註解中的檔名、路徑、指令和識別字以反引號包裹。
+- 括號用半形，左括號前留一個空格，內側不留：`背光控制 (HDR)`。
+- 中文與英文、數字、行內程式碼之間留一個空格；標點用全形，引號用「」。
+- 檔名、路徑、指令和識別字以反引號包裹。
+- 「項目」指設定項 (item)，project 寫「專案」；螢幕的設定編號稱為「VCP 碼」。
 
-「項目」只用來指設定項 (item)；指 project 時寫「專案」。螢幕的設定編號稱為「VCP 碼」。
+撰寫整段文件或不確定用語時，查 `../ertangle/.agents/skills/taiwanese-tech-writing/SKILL.md` 的對照表。
 
-## 提交前檢查
+## 提交
 
-依序執行：
+以下全部通過才提交；commit message 使用英文的 Conventional Commits 格式。
 
 ```bash
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
-
-commit message 使用英文的 Conventional Commits 格式。
