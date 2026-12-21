@@ -81,4 +81,4 @@ ma270u app add mpv cinema       # 使用 mpv 時切到電影模式，離開後�
 | `src/config.rs` | 設定檔、自動啟動與單一執行 |
 | `src/cli.rs`、`src/gui.rs` | 命令列與圖形介面 |
 
-測試：`cargo test`（不會碰到螢幕）
+測試：`cargo test`（不會碰到螢幕）。開發規範見 `AGENTS.md`。

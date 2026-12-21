@@ -2,22 +2,24 @@
 
 use std::path::{Path, PathBuf};
 
+use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value};
 
 use crate::monitor::Values;
 use crate::{config, controls};
 
+/// 情境名稱與內容，保留檔案中的順序。
 pub type Profiles = Vec<(String, Values)>;
 
-fn path() -> Result<PathBuf, String> {
+fn path() -> Result<PathBuf> {
     config::path("profiles.json")
 }
 
-fn load_from(path: &Path) -> Result<Profiles, String> {
+fn load_from(path: &Path) -> Result<Profiles> {
     let map = match config::read_json(path)? {
         None => return Ok(vec![]),
         Some(Value::Object(map)) => map,
-        Some(_) => return Err(format!("{} 格式錯誤", path.display())),
+        Some(_) => bail!("{} 格式錯誤", path.display()),
     };
     Ok(map
         .into_iter()
@@ -34,7 +36,7 @@ fn load_from(path: &Path) -> Result<Profiles, String> {
         .collect())
 }
 
-fn save_to(path: &Path, profiles: &Profiles) -> Result<(), String> {
+fn save_to(path: &Path, profiles: &Profiles) -> Result<()> {
     let map: Map<String, Value> = profiles
         .iter()
         .map(|(n, v)| {
@@ -49,12 +51,18 @@ fn save_to(path: &Path, profiles: &Profiles) -> Result<(), String> {
     config::write_json(path, &Value::Object(map))
 }
 
-pub fn load() -> Result<Profiles, String> {
+/// 所有情境；檔案不存在時是空的。
+pub fn load() -> Result<Profiles> {
     load_from(&path()?)
 }
 
+/// 所有情境的名稱。
+pub fn names() -> Result<Vec<String>> {
+    Ok(load()?.into_iter().map(|(name, _)| name).collect())
+}
+
 /// 新增或覆蓋同名情境。
-pub fn put(name: &str, values: Values) -> Result<(), String> {
+pub fn put(name: &str, values: Values) -> Result<()> {
     let mut all = load()?;
     match all.iter_mut().find(|(n, _)| n == name) {
         Some(p) => p.1 = values,
@@ -63,24 +71,27 @@ pub fn put(name: &str, values: Values) -> Result<(), String> {
     save_to(&path()?, &all)
 }
 
-pub fn find(name: &str) -> Result<Values, String> {
+/// 依名稱取得情境。
+pub fn find(name: &str) -> Result<Values> {
     load()?
         .into_iter()
         .find(|(n, _)| n == name)
         .map(|(_, v)| v)
-        .ok_or_else(|| format!("沒有名為「{name}」的情境"))
+        .with_context(|| format!("沒有名為「{name}」的情境"))
 }
 
-pub fn delete(name: &str) -> Result<(), String> {
+/// 刪除情境；不存在時回傳錯誤。
+pub fn delete(name: &str) -> Result<()> {
     let mut all = load()?;
     let before = all.len();
     all.retain(|(n, _)| n != name);
     if all.len() == before {
-        return Err(format!("沒有名為「{name}」的情境"));
+        bail!("沒有名為「{name}」的情境");
     }
     save_to(&path()?, &all)
 }
 
+/// 情境內容的一行說明。
 pub fn summary(values: &Values) -> String {
     controls::PROFILE_KEYS
         .iter()
@@ -92,15 +103,16 @@ pub fn summary(values: &Values) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs};
+    use std::fs;
 
     use super::*;
+    use crate::config::TempDir;
 
     #[test]
     fn round_trip_and_errors() {
-        let dir = env::temp_dir().join(format!("ma270u-test-{}", std::process::id()));
-        let file = dir.join("profiles.json");
-        assert_eq!(load_from(&file), Ok(vec![]));
+        let dir = TempDir::new("profiles");
+        let file = dir.0.join("profiles.json");
+        assert_eq!(load_from(&file).unwrap(), vec![]);
         let all = vec![
             (
                 "夜間".to_string(),
@@ -109,7 +121,7 @@ mod tests {
             ("A".to_string(), Values::from([("contrast".into(), 50)])),
         ];
         save_to(&file, &all).unwrap();
-        assert_eq!(load_from(&file), Ok(all));
+        assert_eq!(load_from(&file).unwrap(), all);
         fs::write(&file, r#"{"x": {"mode": 551, "不存在": 1}}"#).unwrap();
         assert_eq!(load_from(&file).unwrap()[0].1.len(), 1, "略過不認得的項目");
         fs::write(&file, "{壞掉").unwrap();
@@ -117,6 +129,7 @@ mod tests {
             load_from(&file).is_err(),
             "損毀時不可當成空檔，否則會被覆蓋"
         );
-        fs::remove_dir_all(dir).unwrap();
+        fs::write(&file, "[]").unwrap();
+        assert!(load_from(&file).is_err(), "最外層必須是物件");
     }
 }

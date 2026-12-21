@@ -1,74 +1,83 @@
 //! ~/.config/ma270u 底下的檔案，以及背景程式的執行與自動啟動。
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::{env, process, thread};
 
+use anyhow::{Context, Result, bail};
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
-fn config_home() -> Result<PathBuf, String> {
+fn config_home() -> Result<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
+        .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
-        .or_else(|| env::home_dir().map(|h| h.join(".config")))
-        .ok_or_else(|| "找不到家目錄".into())
+        .or_else(|| env::home_dir().map(|home| home.join(".config")))
+        .context("找不到家目錄")
 }
 
-pub fn path(file: &str) -> Result<PathBuf, String> {
+/// 設定檔的完整路徑。
+pub fn path(file: &str) -> Result<PathBuf> {
     Ok(config_home()?.join("ma270u").join(file))
 }
 
 /// 檔案不存在時回傳 None；損毀時回傳錯誤，避免之後被空設定覆蓋。
-pub fn read_json(path: &Path) -> Result<Option<Value>, String> {
+pub fn read_json(path: &Path) -> Result<Option<Value>> {
     let text = match fs::read_to_string(path) {
-        Ok(t) => t,
+        Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("無法讀取 {}：{e}", path.display())),
+        Err(e) => return Err(e).with_context(|| format!("無法讀取 {}", path.display())),
     };
-    serde_json::from_str(&text)
-        .map(Some)
-        .map_err(|e| format!("{} 格式錯誤：{e}", path.display()))
+    let value =
+        serde_json::from_str(&text).with_context(|| format!("{} 格式錯誤", path.display()))?;
+    Ok(Some(value))
 }
 
-fn replace(path: &Path, text: &str) -> Result<(), String> {
-    let write = || -> io::Result<()> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        // 先寫暫存檔再換名，中途失敗也不會毀掉原檔
-        let tmp = path.with_extension("tmp");
-        fs::write(&tmp, text)?;
-        fs::rename(tmp, path)
-    };
-    write().map_err(|e| format!("無法儲存 {}：{e}", path.display()))
+fn replace(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    // 先寫暫存檔再換名，中途失敗也不會毀掉原檔
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, text)?;
+    fs::rename(tmp, path)
 }
 
-pub fn write_json(path: &Path, value: &Value) -> Result<(), String> {
-    replace(path, &format!("{value:#}\n"))
+/// 覆寫 JSON 檔，必要時建立目錄。
+pub fn write_json(path: &Path, value: &Value) -> Result<()> {
+    replace(path, &format!("{value:#}\n")).with_context(|| format!("無法儲存 {}", path.display()))
 }
 
-/// 程式本身的路徑；更新後舊行程的連結會帶有 " (deleted)"。
-fn exe() -> Result<PathBuf, String> {
-    let p = env::current_exe().map_err(|e| format!("找不到程式路徑：{e}"))?;
-    let text = p.to_string_lossy();
-    Ok(text
-        .strip_suffix(" (deleted)")
-        .map_or_else(|| p.clone(), PathBuf::from))
+/// 更新程式後，舊行程的執行檔連結會帶有 " (deleted)"。
+fn strip_deleted(exe: PathBuf) -> PathBuf {
+    match exe
+        .to_str()
+        .and_then(|text| text.strip_suffix(" (deleted)"))
+    {
+        Some(text) => PathBuf::from(text),
+        None => exe,
+    }
+}
+
+fn current_exe() -> Result<PathBuf> {
+    env::current_exe()
+        .map(strip_deleted)
+        .context("找不到程式路徑")
 }
 
 /// 啟動自己的另一個行程，不受目前視窗關閉影響。
-pub fn launch(args: &[&str]) -> Result<(), String> {
-    let mut child = Command::new(exe()?)
+pub fn launch(args: &[&str]) -> Result<()> {
+    let mut child = Command::new(current_exe()?)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .process_group(0)
         .spawn()
-        .map_err(|e| format!("無法啟動：{e}"))?;
+        .context("無法啟動程式")?;
+    // 回收子行程，避免留下殭屍行程
     thread::spawn(move || child.wait());
     Ok(())
 }
@@ -79,95 +88,194 @@ fn lock_path() -> PathBuf {
         .join("ma270u-tray.lock")
 }
 
-fn try_lock(file: &File) -> bool {
-    // SAFETY: fd 由 file 持有，呼叫期間有效。
-    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
-}
-
-/// 背景程式的單一執行鎖；回傳的 File 要保留到程式結束。
-pub fn acquire_daemon_lock() -> Result<File, String> {
-    let path = lock_path();
+fn acquire_lock(path: &Path) -> Result<File> {
+    let failed = || format!("無法使用 {}", path.display());
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(&path)
-        .map_err(|e| format!("無法建立 {}：{e}", path.display()))?;
-    if !try_lock(&file) {
-        return Err("背景程式已經在執行".into());
+        .open(path)
+        .with_context(failed)?;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => bail!("背景程式已經在執行"),
+        Err(TryLockError::Error(e)) => return Err(e).with_context(failed),
     }
-    file.set_len(0)
-        .and_then(|()| write!(file, "{}", process::id()))
-        .map_err(|e| format!("無法寫入 {}：{e}", path.display()))?;
+    file.set_len(0).with_context(failed)?;
+    write!(file, "{}", process::id()).with_context(failed)?;
     Ok(file)
 }
 
-/// 執行中的背景程式 PID。鎖沒被持有就代表檔案是舊的。
-pub fn daemon_pid() -> Option<i32> {
-    let mut file = File::open(lock_path()).ok()?;
-    if try_lock(&file) {
+fn lock_owner(path: &Path) -> Option<Pid> {
+    let mut file = File::open(path).ok()?;
+    // 能取得鎖就代表沒有人持有，檔案是舊的
+    if file.try_lock().is_ok() {
         return None;
     }
     let mut text = String::new();
     file.read_to_string(&mut text).ok()?;
-    text.trim().parse().ok().filter(|pid| *pid > 1)
+    Pid::from_raw(text.trim().parse().ok().filter(|pid| *pid > 1)?)
 }
 
-pub fn stop_daemon() {
-    if let Some(pid) = daemon_pid() {
-        // SAFETY: 單純送出訊號；pid 來自仍被持有的鎖檔。
-        unsafe { libc::kill(pid, libc::SIGTERM) };
+fn stop_owner(path: &Path) -> Result<()> {
+    match lock_owner(path) {
+        Some(pid) => kill_process(pid, Signal::TERM).context("無法結束背景程式"),
+        None => Ok(()),
     }
 }
 
-fn autostart_path() -> Result<PathBuf, String> {
+/// 背景程式的單一執行鎖；回傳的 File 要保留到程式結束。
+pub fn acquire_daemon_lock() -> Result<File> {
+    acquire_lock(&lock_path())
+}
+
+/// 背景程式是否正在執行。
+pub fn is_daemon_running() -> bool {
+    lock_owner(&lock_path()).is_some()
+}
+
+/// 要求背景程式結束；沒有在執行時不做任何事。
+pub fn stop_daemon() -> Result<()> {
+    stop_owner(&lock_path())
+}
+
+fn autostart_path() -> Result<PathBuf> {
     Ok(config_home()?.join("autostart/local.ma270u.Tray.desktop"))
 }
 
-pub fn autostart_enabled() -> bool {
-    autostart_path().is_ok_and(|p| p.exists())
+fn write_autostart(path: &Path, exe: &Path) -> Result<()> {
+    let text = format!(
+        "[Desktop Entry]\nType=Application\nName=MA270U 背景程式\n\
+         Comment=系統匣圖示與自動切換\nExec=\"{}\" tray\nIcon=video-display\n",
+        exe.display()
+    );
+    replace(path, &text).with_context(|| format!("無法儲存 {}", path.display()))
 }
 
-pub fn set_autostart(on: bool) -> Result<(), String> {
-    let path = autostart_path()?;
-    if on {
-        let exe = exe()?;
-        let text = format!(
-            "[Desktop Entry]\nType=Application\nName=MA270U 背景程式\n\
-             Comment=系統匣圖示與自動切換\nExec=\"{}\" tray\nIcon=video-display\n",
-            exe.display()
-        );
-        return replace(&path, &text);
-    }
-    match fs::remove_file(&path) {
+fn remove_autostart(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            Err(format!("無法移除 {}：{e}", path.display()))
+            Err(e).with_context(|| format!("無法移除 {}", path.display()))
         }
         _ => Ok(()),
     }
 }
 
+/// 登入時是否會自動啟動背景程式。
+pub fn is_autostart_enabled() -> bool {
+    autostart_path().is_ok_and(|path| path.exists())
+}
+
+/// 設定登入時是否自動啟動背景程式。
+pub fn set_autostart(is_enabled: bool) -> Result<()> {
+    let path = autostart_path()?;
+    if is_enabled {
+        write_autostart(&path, &current_exe()?)
+    } else {
+        remove_autostart(&path)
+    }
+}
+
+/// 測試用的暫存目錄，離開範圍時刪除。
+#[cfg(test)]
+pub struct TempDir(pub PathBuf);
+
+#[cfg(test)]
+impl TempDir {
+    pub fn new(name: &str) -> Self {
+        let dir = env::temp_dir().join(format!("ma270u-{name}-{}", process::id()));
+        fs::create_dir_all(&dir).expect("應能建立暫存目錄");
+        Self(dir)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        // 暫存目錄殘留不影響測試結果
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::os::unix::process::ExitStatusExt;
+
     use super::*;
 
-    /// 會停止執行中的背景程式並改寫自動啟動檔，所以預設略過；
-    /// 執行時要把 XDG_CONFIG_HOME 指到暫存目錄。
     #[test]
-    #[ignore]
-    fn autostart_and_stop() {
-        assert!(env::var_os("XDG_CONFIG_HOME").is_some());
-        set_autostart(true).unwrap();
-        assert!(autostart_enabled());
-        set_autostart(false).unwrap();
-        set_autostart(false).unwrap();
-        assert!(!autostart_enabled());
-        set_autostart(true).unwrap();
+    fn json_errors_are_reported() {
+        let dir = TempDir::new("json");
+        let file = dir.0.join("sub/a.json");
+        assert_eq!(read_json(&file).unwrap(), None);
+        write_json(&file, &Value::from(1)).unwrap();
+        assert_eq!(read_json(&file).unwrap(), Some(Value::from(1)));
+        fs::write(&file, "{壞掉").unwrap();
+        assert!(read_json(&file).is_err(), "損毀的檔案不可當成空檔");
+        assert!(read_json(&dir.0).is_err(), "目錄無法讀取");
+        assert!(
+            write_json(&file.join("b.json"), &Value::Null).is_err(),
+            "上層是檔案，無法寫入"
+        );
+    }
 
-        assert!(daemon_pid().is_some(), "請先執行 ma270u tray");
-        stop_daemon();
-        thread::sleep(std::time::Duration::from_secs(1));
-        assert_eq!(daemon_pid(), None);
+    #[test]
+    fn lock_is_exclusive_and_released() {
+        let dir = TempDir::new("lock");
+        let path = dir.0.join("lock");
+        assert_eq!(lock_owner(&path), None, "檔案不存在");
+        let held = acquire_lock(&path).unwrap();
+        assert!(acquire_lock(&path).is_err());
+        assert_eq!(lock_owner(&path), Some(rustix::process::getpid()));
+        held.set_len(0).unwrap();
+        assert_eq!(lock_owner(&path), None, "內容不是 PID");
+        drop(held);
+        assert_eq!(lock_owner(&path), None);
+        assert!(acquire_lock(&path).is_ok());
+        assert!(acquire_lock(&dir.0).is_err(), "目錄無法開啟");
+    }
+
+    #[test]
+    fn stop_terminates_only_a_live_owner() {
+        let dir = TempDir::new("stop");
+        let path = dir.0.join("lock");
+        let mut child = Command::new("sleep").arg("60").spawn().unwrap();
+        fs::write(&path, child.id().to_string()).unwrap();
+        stop_owner(&path).unwrap();
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "鎖沒有被持有時不可結束任何行程"
+        );
+
+        let held = File::open(&path).unwrap();
+        held.try_lock().unwrap();
+        stop_owner(&path).unwrap();
+        assert_eq!(child.wait().unwrap().signal(), Some(Signal::TERM.as_raw()));
+    }
+
+    #[test]
+    fn autostart_file() {
+        let dir = TempDir::new("autostart");
+        let path = dir.0.join("autostart/x.desktop");
+        remove_autostart(&path).expect("檔案不存在時移除不算錯誤");
+        write_autostart(&path, Path::new("/opt/ma270u")).unwrap();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("Exec=\"/opt/ma270u\" tray\n")
+        );
+        remove_autostart(&path).unwrap();
+        assert!(!path.exists());
+        assert!(remove_autostart(&dir.0).is_err(), "目錄不能當成檔案移除");
+    }
+
+    #[test]
+    fn deleted_suffix_is_removed() {
+        assert_eq!(
+            strip_deleted("/a/b (deleted)".into()),
+            PathBuf::from("/a/b")
+        );
+        assert_eq!(strip_deleted("/a/b".into()), PathBuf::from("/a/b"));
     }
 }

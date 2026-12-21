@@ -19,7 +19,7 @@ fn main() -> ExitCode {
     match cli::run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("錯誤：{e}");
+            eprintln!("錯誤：{e:#}");
             ExitCode::FAILURE
         }
     }

@@ -1,5 +1,9 @@
-use crate::automation::{Rules, format_time, parse_time};
-use crate::controls::{self, CONTROLS, Kind};
+//! 命令列介面。
+
+use anyhow::{Context, Result, bail};
+
+use crate::automation::{Rules, format_time, parse_mode, parse_time};
+use crate::controls::{self, CONTROLS, Control, Kind};
 use crate::monitor::Monitor;
 use crate::windows::Windows;
 use crate::{daemon, profiles};
@@ -21,114 +25,167 @@ BenQ MA270U 控制工具；不帶參數會開啟圖形介面
 
 fn usage() -> String {
     let mut out = USAGE.to_string();
-    for c in CONTROLS {
-        let values = match c.kind {
+    for control in CONTROLS {
+        let values = match control.kind {
             Kind::Range { min, max } => format!("{min}–{max}"),
             Kind::Switch { .. } => "on, off".into(),
             Kind::ColorWeak => "off、red1–red10、green1–green10".into(),
-            Kind::Choice(list) => list.iter().map(|c| c.key).collect::<Vec<_>>().join(", "),
+            Kind::Choice(list) => controls::keys(list),
         };
-        out += &format!("\n  {:12} {}（{values}）", c.name, c.label);
+        out += &format!("\n  {:12} {} ({values})", control.name, control.label);
     }
     out
 }
 
-fn lookup(name: &str) -> Result<&'static controls::Control, String> {
+fn lookup(name: &str) -> Result<&'static Control> {
     controls::find(name)
-        .ok_or_else(|| format!("沒有「{name}」這個項目，執行 ma270u --help 查看清單"))
+        .with_context(|| format!("沒有「{name}」這個項目，執行 ma270u --help 查看清單"))
 }
 
-fn minute(text: &str) -> Result<u16, String> {
-    parse_time(text).ok_or_else(|| "時間格式是 22:00".into())
+fn minute(text: &str) -> Result<u16> {
+    parse_time(text).context("時間格式是 22:00")
 }
 
-pub fn run(args: &[String]) -> Result<(), String> {
-    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["-h" | "--help" | "help"] => println!("{}", usage()),
-        ["-V" | "--version"] => println!("ma270u {}", env!("CARGO_PKG_VERSION")),
-        ["get", ref names @ ..] => {
-            let list = if names.is_empty() {
-                CONTROLS.iter().collect()
-            } else {
-                names
-                    .iter()
-                    .map(|n| lookup(n))
-                    .collect::<Result<Vec<_>, _>>()?
-            };
-            let mon = Monitor::open()?;
-            for c in list {
-                let v = mon
-                    .read(c)?
-                    .map_or("目前模式不支援".into(), |v| c.describe(v));
-                println!("{:12} {}：{v}", c.name, c.label);
-            }
-        }
-        ["set", name, value] => {
-            let c = lookup(name)?;
-            let mon = Monitor::open()?;
-            let v = c.parse(value, || {
-                mon.read(c)?
-                    .ok_or_else(|| format!("目前模式不支援{}", c.label))
-            })?;
-            mon.write(c, v)?;
-        }
-        ["profile", "list"] => {
+fn unknown() -> Result<()> {
+    bail!("看不懂的指令\n\n{}", usage())
+}
+
+fn get(names: &[&str]) -> Result<()> {
+    let list: Vec<&Control> = if names.is_empty() {
+        CONTROLS.iter().collect()
+    } else {
+        names
+            .iter()
+            .map(|name| lookup(name))
+            .collect::<Result<_>>()?
+    };
+    let mut monitor = Monitor::open()?;
+    for control in list {
+        let value = monitor
+            .read(control)?
+            .map_or("目前模式不支援".into(), |value| {
+                control.describe(value)
+            });
+        println!("{:12} {}：{value}", control.name, control.label);
+    }
+    Ok(())
+}
+
+fn set(name: &str, text: &str) -> Result<()> {
+    let control = lookup(name)?;
+    let mut monitor = Monitor::open()?;
+    let value = control.parse(text, || {
+        monitor
+            .read(control)?
+            .with_context(|| format!("目前模式不支援{}", control.label))
+    })?;
+    monitor.write(control, value)
+}
+
+fn profile(args: &[&str]) -> Result<()> {
+    match *args {
+        ["list"] => {
             for (name, values) in profiles::load()? {
                 println!("{name}：{}", profiles::summary(&values));
             }
+            Ok(())
         }
-        ["profile", "save", name] => {
-            profiles::put(name, Monitor::open()?.capture()?)?;
+        ["save", name] => profiles::put(name, Monitor::open()?.capture()?),
+        ["apply", name] => {
+            let values = profiles::find(name)?;
+            Monitor::open()?.apply(&values)
         }
-        ["profile", "apply", name] => {
-            Monitor::open()?.apply(&profiles::find(name)?)?;
-        }
-        ["profile", "delete", name] => profiles::delete(name)?,
-        ["tray"] => daemon::run()?,
-        ["windows"] => Windows::connect()?
-            .open_classes()
-            .iter()
-            .for_each(|c| println!("{c}")),
-        ["schedule"] => {
-            for s in Rules::load()?.schedule {
-                println!("{} {}", format_time(s.minute), s.profile);
+        ["delete", name] => profiles::delete(name),
+        _ => unknown(),
+    }
+}
+
+fn schedule(args: &[&str]) -> Result<()> {
+    let mut rules = Rules::load()?;
+    match *args {
+        [] => {
+            for slot in &rules.schedule {
+                println!("{} {}", format_time(slot.minute), slot.profile);
             }
+            return Ok(());
         }
-        ["schedule", "add", time, profile] => {
+        ["add", time, profile] => {
             profiles::find(profile)?;
-            let mut rules = Rules::load()?;
             rules.set_slot(minute(time)?, profile);
-            rules.save()?;
         }
-        ["schedule", "delete", time] => {
-            let (mut rules, t) = (Rules::load()?, minute(time)?);
-            if !rules.schedule.iter().any(|s| s.minute == t) {
-                return Err(format!("沒有 {time} 的定時"));
-            }
-            rules.schedule.retain(|s| s.minute != t);
-            rules.save()?;
-        }
-        ["app"] => {
-            for a in Rules::load()?.apps {
-                println!("{} {}", a.class, controls::get("mode").describe(a.mode));
+        ["delete", time] => {
+            let minute = minute(time)?;
+            if !rules.remove_slot(minute) {
+                bail!("沒有 {time} 的定時");
             }
         }
-        ["app", "add", class, mode] => {
-            let mode = controls::get("mode").parse(mode, || Err(String::new()))?;
-            let mut rules = Rules::load()?;
-            rules.set_app(class, mode);
-            rules.save()?;
-        }
-        ["app", "delete", class] => {
-            let mut rules = Rules::load()?;
-            let before = rules.apps.len();
-            rules.apps.retain(|a| !a.class.eq_ignore_ascii_case(class));
-            if rules.apps.len() == before {
-                return Err(format!("沒有「{class}」的規則"));
+        _ => return unknown(),
+    }
+    rules.save()
+}
+
+fn app(args: &[&str]) -> Result<()> {
+    let mut rules = Rules::load()?;
+    match *args {
+        [] => {
+            let mode = controls::get("mode");
+            for rule in &rules.apps {
+                println!("{} {}", rule.class, mode.describe(rule.mode));
             }
-            rules.save()?;
+            return Ok(());
         }
-        _ => return Err(format!("看不懂的指令\n\n{}", usage())),
+        ["add", class, mode] => rules.set_app(class, parse_mode(mode)?),
+        ["delete", class] => {
+            if !rules.remove_app(class) {
+                bail!("沒有「{class}」的規則");
+            }
+        }
+        _ => return unknown(),
+    }
+    rules.save()
+}
+
+fn windows() -> Result<()> {
+    for class in Windows::connect()?.open_classes() {
+        println!("{class}");
     }
     Ok(())
+}
+
+/// 執行命令列指令；`args` 不含程式名稱。
+pub fn run(args: &[String]) -> Result<()> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["-h" | "--help" | "help"] => println!("{}", usage()),
+        ["-V" | "--version"] => println!("ma270u {}", env!("CARGO_PKG_VERSION")),
+        ["get", names @ ..] => get(names)?,
+        ["set", name, value] => set(name, value)?,
+        ["profile", rest @ ..] => profile(rest)?,
+        ["schedule", rest @ ..] => schedule(rest)?,
+        ["app", rest @ ..] => app(rest)?,
+        ["tray"] => daemon::run()?,
+        ["windows"] => windows()?,
+        _ => unknown()?,
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_arguments_are_rejected() {
+        assert!(lookup("brightness").is_ok());
+        assert!(lookup("bogus").is_err());
+        assert!(minute("25:00").is_err());
+        assert!(run(&["bogus".into()]).is_err());
+        assert!(profile(&["save"]).is_err(), "缺少名稱");
+    }
+
+    #[test]
+    fn usage_lists_every_control() {
+        let usage = usage();
+        assert!(CONTROLS.iter().all(|control| usage.contains(control.name)));
+    }
 }

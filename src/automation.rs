@@ -2,12 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use crate::{config, controls};
 
 const DAY: i64 = 24 * 60;
 
+/// 每天在固定時間套用的情境。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Slot {
     /// 一天中的第幾分鐘
@@ -15,6 +17,7 @@ pub struct Slot {
     pub profile: String,
 }
 
+/// 使用某個程式時要切換的色彩模式。
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppRule {
     /// 視窗的 WM_CLASS，不分大小寫
@@ -22,61 +25,82 @@ pub struct AppRule {
     pub mode: i32,
 }
 
+/// 所有自動化規則。
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Rules {
     pub schedule: Vec<Slot>,
     pub apps: Vec<AppRule>,
 }
 
+/// 解析 22:00 這種時間，回傳一天中的第幾分鐘。
 pub fn parse_time(text: &str) -> Option<u16> {
     let (h, m) = text.split_once(':')?;
     let (h, m): (u16, u16) = (h.parse().ok()?, m.parse().ok()?);
-    (h < 24 && m < 60).then_some(h * 60 + m)
+    (h < 24 && m < 60).then(|| h * 60 + m)
 }
 
+/// 一天中的第幾分鐘轉成 22:00。
 pub fn format_time(minute: u16) -> String {
     format!("{:02}:{:02}", minute / 60, minute % 60)
 }
 
+/// 色彩模式的英文代號轉成值。
+pub fn parse_mode(key: &str) -> Result<i32> {
+    controls::get("mode").parse(key, || bail!("色彩模式沒有相對值"))
+}
+
+fn entries<'a>(json: &'a Value, key: &str) -> Result<&'a [Value]> {
+    match json.get(key) {
+        Some(Value::Array(list)) => Ok(list),
+        Some(_) => bail!("{key} 必須是陣列"),
+        None => Ok(&[]),
+    }
+}
+
+fn text<'a>(entry: &'a Value, key: &str) -> Result<&'a str> {
+    entry
+        .get(key)
+        .and_then(Value::as_str)
+        .with_context(|| format!("缺少 {key}"))
+}
+
 impl Rules {
-    pub fn path() -> Result<PathBuf, String> {
+    fn path() -> Result<PathBuf> {
         config::path("automation.json")
     }
 
-    pub fn load() -> Result<Self, String> {
+    /// 讀取規則；檔案不存在時是空的。
+    pub fn load() -> Result<Self> {
         Self::load_from(&Self::path()?)
     }
 
-    pub fn save(&self) -> Result<(), String> {
+    /// 儲存規則；執行中的背景程式會自動重新讀取。
+    pub fn save(&self) -> Result<()> {
         self.save_to(&Self::path()?)
     }
 
-    fn load_from(path: &Path) -> Result<Self, String> {
-        let Some(v) = config::read_json(path)? else {
-            return Ok(Self::default());
-        };
-        let bad = |what: &str| format!("{} 的{what}格式錯誤", path.display());
-        let list = |key: &str| v[key].as_array().cloned().unwrap_or_default();
-        let mut rules = Self::default();
-        for e in list("schedule") {
-            let slot = (|| Some((parse_time(e["time"].as_str()?)?, e["profile"].as_str()?)))();
-            let (minute, profile) = slot.ok_or_else(|| bad("定時"))?;
-            rules.set_slot(minute, profile);
+    fn load_from(path: &Path) -> Result<Self> {
+        match config::read_json(path)? {
+            Some(json) => {
+                Self::from_json(&json).with_context(|| format!("{} 格式錯誤", path.display()))
+            }
+            None => Ok(Self::default()),
         }
-        for e in list("apps") {
-            let rule = (|| {
-                let mode = controls::get("mode")
-                    .parse(e["mode"].as_str()?, || Err(String::new()))
-                    .ok()?;
-                Some((e["class"].as_str()?, mode))
-            })();
-            let (class, mode) = rule.ok_or_else(|| bad("程式規則"))?;
-            rules.set_app(class, mode);
+    }
+
+    fn from_json(json: &Value) -> Result<Self> {
+        let mut rules = Self::default();
+        for entry in entries(json, "schedule")? {
+            let minute = parse_time(text(entry, "time")?).context("時間格式是 22:00")?;
+            rules.set_slot(minute, text(entry, "profile")?);
+        }
+        for entry in entries(json, "apps")? {
+            rules.set_app(text(entry, "class")?, parse_mode(text(entry, "mode")?)?);
         }
         Ok(rules)
     }
 
-    fn save_to(&self, path: &Path) -> Result<(), String> {
+    fn save_to(&self, path: &Path) -> Result<()> {
         let schedule: Vec<Value> = self
             .schedule
             .iter()
@@ -100,6 +124,22 @@ impl Rules {
         self.schedule.sort_by_key(|s| s.minute);
     }
 
+    /// 移除指定時間的項目，回傳是否存在。
+    pub fn remove_slot(&mut self, minute: u16) -> bool {
+        let before = self.schedule.len();
+        self.schedule.retain(|slot| slot.minute != minute);
+        self.schedule.len() != before
+    }
+
+    /// 移除指定程式的規則，回傳是否存在。
+    pub fn remove_app(&mut self, class: &str) -> bool {
+        let before = self.apps.len();
+        self.apps
+            .retain(|app| !app.class.eq_ignore_ascii_case(class));
+        self.apps.len() != before
+    }
+
+    /// 同一程式只保留一筆。
     pub fn set_app(&mut self, class: &str, mode: i32) {
         self.apps.retain(|a| !a.class.eq_ignore_ascii_case(class));
         self.apps.push(AppRule {
@@ -125,6 +165,7 @@ impl Rules {
         }
     }
 
+    /// 視窗類別符合規則時要使用的模式。
     pub fn mode_for(&self, classes: &[String]) -> Option<i32> {
         self.apps
             .iter()
@@ -133,6 +174,7 @@ impl Rules {
     }
 }
 
+/// 色彩模式的切換動作。
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Switch {
     /// 進入指定模式
@@ -145,15 +187,16 @@ pub enum Switch {
 #[derive(Default)]
 pub struct AppSwitcher {
     candidate: Option<i32>,
-    stable: bool,
+    /// 目前生效的規則模式
     pub active: Option<i32>,
 }
 
 impl AppSwitcher {
+    /// 傳入這次偵測到的規則模式，回傳需要執行的切換。
     pub fn step(&mut self, wanted: Option<i32>) -> Option<Switch> {
-        self.stable = self.candidate == wanted;
+        let is_stable = self.candidate == wanted;
         self.candidate = wanted;
-        if !self.stable || wanted == self.active {
+        if !is_stable || wanted == self.active {
             return None;
         }
         Some(wanted.map_or(Switch::Leave, Switch::Enter))
@@ -163,12 +206,13 @@ impl AppSwitcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::TempDir;
 
     #[test]
     fn times() {
         assert_eq!(parse_time("22:05"), Some(1325));
         assert_eq!(parse_time("7:00"), Some(420));
-        for bad in ["24:00", "12:60", "12", "-1:00", "a:b", ""] {
+        for bad in ["24:00", "12:60", "9999:00", "12", "-1:00", "a:b", ""] {
             assert_eq!(parse_time(bad), None, "{bad}");
         }
         assert_eq!(format_time(425), "07:05");
@@ -213,22 +257,39 @@ mod tests {
 
     #[test]
     fn file_round_trip() {
-        let dir = std::env::temp_dir().join(format!("ma270u-auto-{}", std::process::id()));
-        let file = dir.join("automation.json");
-        assert_eq!(Rules::load_from(&file), Ok(Rules::default()));
+        let dir = TempDir::new("automation");
+        let file = dir.0.join("automation.json");
+        assert_eq!(Rules::load_from(&file).unwrap(), Rules::default());
         let mut r = Rules::default();
         r.set_slot(420, "編碼");
         r.set_app("mpv", 0x32);
         r.save_to(&file).unwrap();
-        assert_eq!(Rules::load_from(&file), Ok(r.clone()));
+        assert_eq!(Rules::load_from(&file).unwrap(), r);
         assert_eq!(r.mode_for(&["x".into(), "MPV".into()]), Some(0x32));
         assert_eq!(r.mode_for(&["mpv2".into()]), None);
-        std::fs::write(
-            &file,
-            r#"{"schedule": [{"time": "25:00", "profile": "x"}]}"#,
-        )
-        .unwrap();
-        assert!(Rules::load_from(&file).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn removal_reports_whether_it_existed() {
+        let mut rules = Rules::default();
+        rules.set_slot(420, "編碼");
+        rules.set_app("mpv", 0x32);
+        assert!(!rules.remove_slot(421) && !rules.remove_app("vlc"));
+        assert!(rules.remove_slot(420) && rules.remove_app("MPV"));
+        assert_eq!(rules, Rules::default());
+    }
+
+    #[test]
+    fn invalid_rules_are_rejected() {
+        for bad in [
+            json!({"schedule": [{"time": "25:00", "profile": "x"}]}),
+            json!({"schedule": [{"time": "12:00"}]}),
+            json!({"schedule": {}}),
+            json!({"apps": [{"class": "mpv", "mode": "bogus"}]}),
+            json!({"apps": [{"mode": "cinema"}]}),
+        ] {
+            assert!(Rules::from_json(&bad).is_err(), "{bad}");
+        }
+        assert_eq!(Rules::from_json(&json!({})).unwrap(), Rules::default());
     }
 }

@@ -1,31 +1,19 @@
 //! 直接透過 /dev/i2c-* 收發 DDC/CI 封包，不依賴 ddcutil。
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::Duration;
 
+use anyhow::{Context, Result, bail};
+use i2cdev::core::{I2CMessage, I2CTransfer};
+use i2cdev::linux::{LinuxI2CBus, LinuxI2CMessage};
+
 const DDC_ADDR: u16 = 0x37;
 const EDID_ADDR: u16 = 0x50;
-const I2C_RDWR: libc::c_ulong = 0x0707;
-const I2C_M_RD: u16 = 0x0001;
-const RETRIES: usize = 8;
-
-#[repr(C)]
-struct I2cMsg {
-    addr: u16,
-    flags: u16,
-    len: u16,
-    buf: *mut u8,
-}
-
-#[repr(C)]
-struct I2cRdwr {
-    msgs: *mut I2cMsg,
-    nmsgs: u32,
-}
+const EDID_HEADER: [u8; 8] = [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0];
+const RETRIES: u64 = 8;
 
 /// 螢幕對讀取的回應。
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -38,23 +26,25 @@ fn checksum(seed: u8, bytes: &[u8]) -> u8 {
     bytes.iter().fold(seed, |acc, b| acc ^ b)
 }
 
-fn packet(payload: &[u8]) -> Vec<u8> {
-    let mut p = vec![0x51, 0x80 | payload.len() as u8];
-    p.extend_from_slice(payload);
-    p.push(checksum(0x6E, &p));
-    p
+fn packet<const N: usize>(payload: [u8; N]) -> Vec<u8> {
+    // DDC/CI 的長度欄位只有 7 位元；這裡的內容最多 4 個位元組
+    let mut packet = vec![0x51, 0x80 | N as u8];
+    packet.extend(payload);
+    packet.push(checksum(0x6E, &packet));
+    packet
 }
 
 /// 解析讀取回應；雜訊、空回應或校驗錯誤都回傳 None，由呼叫端重試。
-fn parse_reply(code: u8, r: &[u8; 11]) -> Option<Reply> {
-    if r[0] != 0x6E || r[1] != 0x88 || r[2] != 0x02 || r[4] != code {
+fn parse_reply(code: u8, reply: &[u8; 11]) -> Option<Reply> {
+    let [0x6E, 0x88, 0x02, result, replied_code, _, _, _, hi, lo, sum] = *reply else {
+        return None;
+    };
+    let (_, body) = reply.split_last()?;
+    if replied_code != code || checksum(0x50, body) != sum {
         return None;
     }
-    if checksum(0x50, &r[..10]) != r[10] {
-        return None;
-    }
-    match r[3] {
-        0 => Some(Reply::Value(u16::from_be_bytes([r[8], r[9]]))),
+    match result {
+        0 => Some(Reply::Value(u16::from_be_bytes([hi, lo]))),
         1 => Some(Reply::Unsupported),
         _ => None,
     }
@@ -62,75 +52,66 @@ fn parse_reply(code: u8, r: &[u8; 11]) -> Option<Reply> {
 
 /// 從 EDID 的描述區塊取出螢幕名稱。
 fn edid_name(edid: &[u8]) -> Option<String> {
-    if edid.len() < 128 || edid[..8] != [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0] {
+    if !edid.starts_with(&EDID_HEADER) {
         return None;
     }
-    edid[54..126]
+    edid.get(54..126)?
         .chunks(18)
-        .find(|d| d[..4] == [0, 0, 0, 0xFC])
-        .map(|d| String::from_utf8_lossy(&d[5..]).trim().to_string())
+        .find_map(|block| block.strip_prefix(&[0, 0, 0, 0xFC, 0]))
+        .map(|name| String::from_utf8_lossy(name).trim().to_string())
 }
 
+/// 一台螢幕的 DDC/CI 通道。
 pub struct Bus {
-    file: File,
+    i2c: LinuxI2CBus,
+    /// 同一裝置的另一個開啟檔案，只用來上鎖
+    lock: File,
 }
 
 impl Bus {
     fn open(path: &Path) -> io::Result<Self> {
-        let file = OpenOptions::new().read(true).write(true).open(path)?;
-        Ok(Self { file })
+        Ok(Self {
+            i2c: LinuxI2CBus::new(path)?,
+            lock: File::open(path)?,
+        })
     }
 
-    fn transfer(&self, addr: u16, flags: u16, buf: &mut [u8]) -> io::Result<()> {
-        let mut msg = I2cMsg {
-            addr,
-            flags,
-            len: buf.len() as u16,
-            buf: buf.as_mut_ptr(),
-        };
-        let mut data = I2cRdwr {
-            msgs: &mut msg,
-            nmsgs: 1,
-        };
-        // SAFETY: msg 與 buf 在整個 ioctl 期間都有效，len 等於 buf 的長度。
-        let rc = unsafe { libc::ioctl(self.file.as_raw_fd(), I2C_RDWR as _, &mut data) };
-        if rc < 0 {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(())
-        }
+    fn send(&mut self, addr: u16, data: &[u8]) -> io::Result<()> {
+        let message = LinuxI2CMessage::write(data).with_address(addr);
+        self.i2c.transfer(&mut [message])?;
+        Ok(())
     }
 
-    /// 避免與其他 DDC 程式（包含 ddcutil）交錯收發。
-    fn locked<T>(&self, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-        let fd = self.file.as_raw_fd();
-        // SAFETY: fd 由 self.file 持有，呼叫期間不會關閉。
-        if unsafe { libc::flock(fd, libc::LOCK_EX) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let out = f();
-        // SAFETY: 同上。
-        unsafe { libc::flock(fd, libc::LOCK_UN) };
-        out
+    fn receive(&mut self, addr: u16, buf: &mut [u8]) -> io::Result<()> {
+        let message = LinuxI2CMessage::read(buf).with_address(addr);
+        self.i2c.transfer(&mut [message])?;
+        Ok(())
     }
 
-    pub fn get(&self, code: u8) -> io::Result<Reply> {
-        self.locked(|| {
+    /// 避免與其他 DDC 程式 (包含 ddcutil) 交錯收發。
+    fn locked<T>(&mut self, action: impl FnOnce(&mut Self) -> io::Result<T>) -> io::Result<T> {
+        self.lock.lock()?;
+        let result = action(self);
+        self.lock.unlock()?;
+        result
+    }
+
+    fn request(&mut self, code: u8, delay: Duration) -> io::Result<Option<Reply>> {
+        let mut buf = [0; 11];
+        self.send(DDC_ADDR, &packet([0x01, code]))?;
+        sleep(delay);
+        self.receive(DDC_ADDR, &mut buf)?;
+        Ok(parse_reply(code, &buf))
+    }
+
+    /// 讀取一個 VCP 代碼，雜訊會自動重試。
+    pub fn get(&mut self, code: u8) -> io::Result<Reply> {
+        self.locked(|bus| {
             let mut last = io::Error::other("螢幕沒有正確回應");
             for attempt in 0..RETRIES {
-                let mut buf = [0u8; 11];
-                let result = self
-                    .transfer(DDC_ADDR, 0, &mut packet(&[0x01, code]))
-                    .and_then(|()| {
-                        sleep(Duration::from_millis(40 + 15 * attempt as u64));
-                        self.transfer(DDC_ADDR, I2C_M_RD, &mut buf)
-                    });
-                match result {
-                    Ok(()) => {
-                        if let Some(reply) = parse_reply(code, &buf) {
-                            return Ok(reply);
-                        }
-                    }
+                match bus.request(code, Duration::from_millis(40 + 15 * attempt)) {
+                    Ok(Some(reply)) => return Ok(reply),
+                    Ok(None) => {}
                     Err(e) => last = e,
                 }
                 sleep(Duration::from_millis(40));
@@ -139,12 +120,14 @@ impl Bus {
         })
     }
 
-    pub fn set(&self, code: u8, value: u16) -> io::Result<()> {
-        self.locked(|| {
-            let [hi, lo] = value.to_be_bytes();
+    /// 寫入一個 VCP 代碼；螢幕不會回報是否接受，需要另外讀回確認。
+    pub fn set(&mut self, code: u8, value: u16) -> io::Result<()> {
+        let [hi, lo] = value.to_be_bytes();
+        let request = packet([0x03, code, hi, lo]);
+        self.locked(|bus| {
             let mut last = Ok(());
             for _ in 0..RETRIES {
-                last = self.transfer(DDC_ADDR, 0, &mut packet(&[0x03, code, hi, lo]));
+                last = bus.send(DDC_ADDR, &request);
                 sleep(Duration::from_millis(50));
                 if last.is_ok() {
                     break;
@@ -154,13 +137,19 @@ impl Bus {
         })
     }
 
-    fn read_edid(&self) -> io::Result<[u8; 128]> {
-        self.locked(|| {
-            let mut edid = [0u8; 128];
-            self.transfer(EDID_ADDR, 0, &mut [0])?;
-            self.transfer(EDID_ADDR, I2C_M_RD, &mut edid)?;
+    fn read_edid(&mut self) -> io::Result<[u8; 128]> {
+        self.locked(|bus| {
+            let mut edid = [0; 128];
+            bus.send(EDID_ADDR, &[0])?;
+            bus.receive(EDID_ADDR, &mut edid)?;
             Ok(edid)
         })
+    }
+
+    fn is_model(&mut self, model: &str) -> bool {
+        // 沒有接螢幕的接孔讀不到 EDID，是正常情況
+        let name = self.read_edid().ok().and_then(|edid| edid_name(&edid));
+        name.is_some_and(|name| name.split_whitespace().any(|word| word == model))
     }
 }
 
@@ -170,49 +159,57 @@ fn is_display_bus(sys: &Path) -> bool {
         return false;
     };
     real.ancestors()
-        .find_map(|p| fs::read_to_string(p.join("class")).ok())
+        .find_map(|dir| fs::read_to_string(dir.join("class")).ok())
         .is_some_and(|class| class.starts_with("0x03"))
 }
 
-/// 尋找指定型號的螢幕。
-pub fn find(model: &str) -> Result<Bus, String> {
-    let mut buses: Vec<(u32, PathBuf)> = fs::read_dir("/sys/bus/i2c/devices")
-        .map_err(|e| format!("無法列出 I2C 裝置：{e}"))?
+/// 顯示卡的 I2C 裝置檔，依編號排序。
+fn display_buses() -> Result<Vec<PathBuf>> {
+    let mut numbers: Vec<u32> = fs::read_dir("/sys/bus/i2c/devices")
+        .context("無法列出 I2C 裝置")?
         .flatten()
-        .filter_map(|e| {
-            Some((
-                e.file_name().to_str()?.strip_prefix("i2c-")?.parse().ok()?,
-                e.path(),
-            ))
+        .filter(|entry| is_display_bus(&entry.path()))
+        .filter_map(|entry| {
+            entry
+                .file_name()
+                .to_str()?
+                .strip_prefix("i2c-")?
+                .parse()
+                .ok()
         })
         .collect();
-    buses.sort();
-    let (mut denied, mut missing) = (false, true);
-    for (n, sys) in buses {
-        if !is_display_bus(&sys) {
-            continue;
-        }
-        match Bus::open(Path::new(&format!("/dev/i2c-{n}"))) {
-            Ok(bus) => {
-                missing = false;
-                let name = bus.read_edid().ok().and_then(|e| edid_name(&e));
-                if name.is_some_and(|n| n.split_whitespace().any(|w| w == model)) {
+    numbers.sort_unstable();
+    Ok(numbers
+        .into_iter()
+        .map(|n| PathBuf::from(format!("/dev/i2c-{n}")))
+        .collect())
+}
+
+/// 尋找指定型號的螢幕。
+pub fn find(model: &str) -> Result<Bus> {
+    let mut is_denied = false;
+    let mut is_missing = true;
+    for path in display_buses()? {
+        match Bus::open(&path) {
+            Ok(mut bus) => {
+                if bus.is_model(model) {
                     return Ok(bus);
                 }
+                is_missing = false;
             }
             Err(e) => {
-                denied |= e.kind() == io::ErrorKind::PermissionDenied;
-                missing &= e.kind() == io::ErrorKind::NotFound;
+                is_denied |= e.kind() == io::ErrorKind::PermissionDenied;
+                is_missing &= e.kind() == io::ErrorKind::NotFound;
             }
         }
     }
-    Err(if denied {
-        "沒有 I2C 裝置的讀寫權限，請安裝 data/60-ma270u-i2c.rules（見 README）".into()
-    } else if missing {
-        "找不到顯示卡的 /dev/i2c-*，請先載入 i2c-dev 核心模組".into()
-    } else {
-        format!("找不到 {model}，請確認螢幕已連接並開啟 DDC/CI")
-    })
+    if is_denied {
+        bail!("沒有 I2C 裝置的讀寫權限，請安裝 data/60-ma270u-i2c.rules (見 README)");
+    }
+    if is_missing {
+        bail!("找不到顯示卡的 /dev/i2c-*，請先載入 i2c-dev 核心模組");
+    }
+    bail!("找不到 {model}，請確認螢幕已連接並開啟 DDC/CI")
 }
 
 #[cfg(test)]
@@ -229,7 +226,7 @@ mod tests {
     #[test]
     fn request_checksum() {
         // DDC/CI 規格中讀取亮度的標準封包
-        assert_eq!(packet(&[0x01, 0x10]), [0x51, 0x82, 0x01, 0x10, 0xAC]);
+        assert_eq!(packet([0x01, 0x10]), [0x51, 0x82, 0x01, 0x10, 0xAC]);
     }
 
     #[test]
@@ -264,6 +261,8 @@ mod tests {
         e[72..77].copy_from_slice(&[0, 0, 0, 0xFC, 0]);
         e[77..90].copy_from_slice(b"BenQ MA270U\n ");
         assert_eq!(edid_name(&e).as_deref(), Some("BenQ MA270U"));
-        assert_eq!(edid_name(&[0; 128]), None);
+        assert_eq!(edid_name(&[0; 128]), None, "沒有 EDID 標頭");
+        assert_eq!(edid_name(&e[..100]), None, "資料不完整");
+        assert_eq!(edid_name(&[]), None);
     }
 }

@@ -1,15 +1,18 @@
 //! `ma270u tray`：系統匣圖示、定時切換情境、依使用中的程式切換色彩模式。
 
+use std::ops::ControlFlow;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime};
-use std::{fs, mem};
+use std::{fs, iter};
 
+use anyhow::{Context, Result, anyhow};
+use gtk::glib;
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
 use ksni::{MenuItem, Orientation, ToolTip};
 
 use crate::automation::{AppSwitcher, Rules, Slot, Switch};
-use crate::controls::{self, Kind};
+use crate::controls;
 use crate::monitor::Monitor;
 use crate::windows::Windows;
 use crate::{config, profiles};
@@ -31,13 +34,26 @@ struct Icon {
     tx: Sender<Command>,
     brightness: Option<i32>,
     profiles: Vec<String>,
-    paused: bool,
+    is_paused: bool,
 }
 
 impl Icon {
-    fn send(&self, c: Command) {
-        // 接收端只會在程式結束時消失
-        let _ = self.tx.send(c);
+    fn send(&self, command: Command) {
+        // 接收端只會在程式結束時消失，這時不需要再處理指令
+        let _ = self.tx.send(command);
+    }
+
+    fn pause_item(&self) -> MenuItem<Self> {
+        CheckmarkItem {
+            label: "暫停自動切換".into(),
+            checked: self.is_paused,
+            activate: Box::new(|icon: &mut Self| {
+                icon.is_paused = !icon.is_paused;
+                icon.send(Command::Pause(icon.is_paused));
+            }),
+            ..Default::default()
+        }
+        .into()
     }
 }
 
@@ -46,6 +62,17 @@ fn item(label: impl Into<String>, action: impl Fn() -> Command + Send + 'static)
         // 底線在選單中代表快速鍵，要重複才會顯示
         label: label.into().replace('_', "__"),
         activate: Box::new(move |t: &mut Icon| t.send(action())),
+        ..Default::default()
+    }
+    .into()
+}
+
+/// 沒有項目時停用，避免開啟空的選單。
+fn submenu(label: &str, items: Vec<MenuItem<Icon>>) -> MenuItem<Icon> {
+    SubMenu {
+        label: label.into(),
+        enabled: !items.is_empty(),
+        submenu: items,
         ..Default::default()
     }
     .into()
@@ -80,64 +107,32 @@ impl ksni::Tray for Icon {
         }
     }
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let Kind::Choice(modes) = controls::get("mode").kind else {
-            unreachable!()
-        };
-        let mut menu = vec![
+        let profiles = self.profiles.iter().cloned();
+        let profiles =
+            profiles.map(|name| item(name.clone(), move || Command::Profile(name.clone())));
+        let modes = controls::modes().iter();
+        let modes = modes.map(|mode| item(mode.label, || Command::Mode(mode.value)));
+        vec![
             item("調亮 10", || Command::Brightness(10)),
             item("調暗 10", || Command::Brightness(-10)),
             MenuItem::Separator,
-        ];
-        if !self.profiles.is_empty() {
-            let list = self.profiles.iter().cloned();
-            menu.push(
-                SubMenu {
-                    label: "情境".into(),
-                    submenu: list
-                        .map(|p| item(p.clone(), move || Command::Profile(p.clone())))
-                        .collect(),
-                    ..Default::default()
-                }
-                .into(),
-            );
-        }
-        menu.extend([
-            SubMenu {
-                label: "色彩模式".into(),
-                submenu: modes
-                    .iter()
-                    .map(|m| item(m.label, || Command::Mode(m.value)))
-                    .collect(),
-                ..Default::default()
-            }
-            .into(),
-            CheckmarkItem {
-                label: "暫停自動切換".into(),
-                checked: self.paused,
-                activate: Box::new(|t: &mut Self| {
-                    t.paused = !t.paused;
-                    t.send(Command::Pause(t.paused));
-                }),
-                ..Default::default()
-            }
-            .into(),
+            submenu("情境", profiles.collect()),
+            submenu("色彩模式", modes.collect()),
+            self.pause_item(),
             MenuItem::Separator,
             item("開啟控制視窗", || Command::Open),
             item("結束", || Command::Quit),
-        ]);
-        menu
+        ]
     }
 }
 
 /// 以當地時間累計的分鐘數
-fn local_minutes() -> i64 {
-    // SAFETY: time 與 localtime_r 只寫入傳入的區域變數。
-    unsafe {
-        let now = libc::time(std::ptr::null_mut());
-        let mut tm: libc::tm = mem::zeroed();
-        libc::localtime_r(&now, &mut tm);
-        (now + tm.tm_gmtoff) / 60
-    }
+fn local_minutes() -> Result<i64> {
+    let now = glib::DateTime::now_local().context("無法取得時間")?;
+    Ok(now
+        .to_unix()
+        .saturating_add(now.utc_offset().as_seconds())
+        .div_euclid(60))
 }
 
 fn modified(file: &str) -> Option<SystemTime> {
@@ -146,9 +141,9 @@ fn modified(file: &str) -> Option<SystemTime> {
 
 /// 執行規則時需要的螢幕操作，測試時以假的實作取代。
 trait Display {
-    fn mode(&mut self) -> Result<i32, String>;
-    fn set_mode(&mut self, mode: i32) -> Result<(), String>;
-    fn apply_profile(&mut self, name: &str) -> Result<(), String>;
+    fn mode(&mut self) -> Result<i32>;
+    fn set_mode(&mut self, mode: i32) -> Result<()>;
+    fn apply_profile(&mut self, name: &str) -> Result<()>;
 }
 
 #[derive(Default)]
@@ -158,10 +153,10 @@ struct Screen {
 }
 
 impl Screen {
-    fn with<T>(&mut self, f: impl FnOnce(&Monitor) -> Result<T, String>) -> Result<T, String> {
-        let result = match &self.monitor {
-            Some(m) => f(m),
-            None => Monitor::open().and_then(|m| f(self.monitor.insert(m))),
+    fn with<T>(&mut self, f: impl FnOnce(&mut Monitor) -> Result<T>) -> Result<T> {
+        let result = match &mut self.monitor {
+            Some(monitor) => f(monitor),
+            None => Monitor::open().and_then(|monitor| f(self.monitor.insert(monitor))),
         };
         self.retry_at = None;
         if result.is_err() {
@@ -172,7 +167,7 @@ impl Screen {
         result
     }
 
-    fn resting(&self) -> bool {
+    fn is_resting(&self) -> bool {
         self.retry_at.is_some_and(|t| Instant::now() < t)
     }
 
@@ -182,26 +177,23 @@ impl Screen {
             .flatten()
     }
 
-    fn adjust_brightness(&mut self, delta: i32) -> Result<(), String> {
+    fn adjust_brightness(&mut self, delta: i32) -> Result<()> {
         let c = controls::get("brightness");
         self.with(|m| {
-            let now = m.read(c)?.ok_or("目前模式不支援亮度")?;
-            m.write(c, (now + delta).clamp(0, 100))
+            let now = m.read(c)?.context("目前模式不支援亮度")?;
+            m.write(c, now.saturating_add(delta).clamp(0, 100))
         })
     }
 }
 
 impl Display for Screen {
-    fn mode(&mut self) -> Result<i32, String> {
-        self.with(|m| {
-            m.read(controls::get("mode"))?
-                .ok_or_else(|| "讀不到色彩模式".into())
-        })
+    fn mode(&mut self) -> Result<i32> {
+        self.with(|m| m.read(controls::get("mode"))?.context("讀不到色彩模式"))
     }
-    fn set_mode(&mut self, mode: i32) -> Result<(), String> {
+    fn set_mode(&mut self, mode: i32) -> Result<()> {
         self.with(|m| m.write(controls::get("mode"), mode))
     }
-    fn apply_profile(&mut self, name: &str) -> Result<(), String> {
+    fn apply_profile(&mut self, name: &str) -> Result<()> {
         let values = profiles::find(name)?;
         self.with(|m| m.apply(&values))
     }
@@ -238,154 +230,251 @@ impl Engine {
         self.rules = rules;
     }
 
-    fn step(&mut self, d: &mut impl Display, now: i64, wanted: Option<i32>) -> Result<(), String> {
+    fn step(&mut self, display: &mut impl Display, now: i64, wanted: Option<i32>) -> Result<()> {
         match self.apps.step(wanted) {
-            Some(Switch::Enter(mode)) => {
-                if self.previous.is_none() {
-                    self.previous = Some(d.mode()?);
-                }
-                // 模式被螢幕拒絕（例如沒有 HDR 訊號）時不要一直重試
-                let result = d.set_mode(mode);
-                self.apps.active = Some(mode);
-                result?;
-            }
-            Some(Switch::Leave) => {
-                // 使用者中途自己換過模式的話，尊重使用者的選擇
-                if d.mode()? == self.apps.active.unwrap_or_default()
-                    && let Some(previous) = self.previous
-                {
-                    d.set_mode(previous)?;
-                }
-                self.apps.active = None;
-                self.previous = None;
-            }
+            Some(Switch::Enter(mode)) => self.enter(display, mode)?,
+            Some(Switch::Leave) => self.leave(display)?,
             None => {}
         }
         // 程式規則生效期間先不動，離開後再補套用，以免把值寫進別的模式
-        if self.apps.active.is_none() {
-            let due = self.rules.effective(now).map(|(at, s)| (at, s.clone()));
-            if due != self.current {
-                if let Some((_, slot)) = &due {
-                    d.apply_profile(&slot.profile)?;
-                }
-                self.current = due;
+        if self.apps.active.is_some() {
+            return Ok(());
+        }
+        self.apply_due(display, now)
+    }
+
+    fn enter(&mut self, display: &mut impl Display, mode: i32) -> Result<()> {
+        if self.previous.is_none() {
+            self.previous = Some(display.mode()?);
+        }
+        // 模式被螢幕拒絕 (例如沒有 HDR 訊號) 時不要一直重試
+        self.apps.active = Some(mode);
+        display.set_mode(mode)
+    }
+
+    fn leave(&mut self, display: &mut impl Display) -> Result<()> {
+        // 使用者中途自己換過模式的話，尊重使用者的選擇
+        if let Some(previous) = self.previous
+            && Some(display.mode()?) == self.apps.active
+        {
+            display.set_mode(previous)?;
+        }
+        self.apps.active = None;
+        self.previous = None;
+        Ok(())
+    }
+
+    fn apply_due(&mut self, display: &mut impl Display, now: i64) -> Result<()> {
+        let due = self
+            .rules
+            .effective(now)
+            .map(|(at, slot)| (at, slot.clone()));
+        if due != self.current {
+            if let Some((_, slot)) = &due {
+                display.apply_profile(&slot.profile)?;
             }
+            self.current = due;
         }
         Ok(())
     }
 }
 
-fn profile_names() -> Vec<String> {
-    profiles::load()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(n, _)| n)
-        .collect()
+/// 設定檔的修改時間，用來發現其他程式改了規則或情境。
+#[derive(Default, PartialEq, Clone, Copy)]
+struct FileTimes {
+    rules: Option<SystemTime>,
+    profiles: Option<SystemTime>,
 }
 
-pub fn run() -> Result<(), String> {
-    let _lock = config::acquire_daemon_lock()?;
-    let windows = Windows::connect()
-        .inspect_err(|e| eprintln!("{e}，不會依程式切換模式"))
-        .ok();
-    let (tx, rx) = mpsc::channel();
-    let mut screen = Screen::default();
-    let icon = Icon {
-        tx,
-        brightness: screen.brightness(),
-        profiles: profile_names(),
-        paused: false,
-    };
-    // 登入時面板可能比較晚啟動，所以不要求系統匣已經存在
-    let tray: Handle<Icon> = icon
-        .assume_sni_available(true)
-        .spawn()
-        .map_err(|e| format!("無法建立系統匣圖示：{e}"))?;
+impl FileTimes {
+    fn now() -> Self {
+        Self {
+            rules: modified("automation.json"),
+            profiles: modified("profiles.json"),
+        }
+    }
+}
 
-    let rules = Rules::load().unwrap_or_else(|e| {
-        eprintln!("{e}");
-        Rules::default()
-    });
-    let mut engine = Engine::start(rules, local_minutes());
-    let (mut rules_at, mut profiles_at) = (modified("automation.json"), modified("profiles.json"));
-    let (mut paused, mut wanted, mut next_tick) = (false, None, Instant::now());
-    let mut last_error = String::new();
+struct Daemon {
+    tray: Handle<Icon>,
+    windows: Option<Windows>,
+    screen: Screen,
+    engine: Engine,
+    files: FileTimes,
+    is_paused: bool,
+    /// 使用中的程式對應的模式
+    wanted: Option<i32>,
+    last_error: String,
+}
 
-    loop {
-        let first = match rx.recv_timeout(next_tick.saturating_duration_since(Instant::now())) {
-            Ok(c) => Some(c),
-            Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+impl Daemon {
+    fn new(tx: Sender<Command>) -> Result<Self> {
+        let mut screen = Screen::default();
+        let files = FileTimes::now();
+        let icon = Icon {
+            tx,
+            brightness: screen.brightness(),
+            profiles: profiles::names().unwrap_or_else(|e| warn_default(&e)),
+            is_paused: false,
         };
+        // 登入時面板可能比較晚啟動，所以不要求系統匣已經存在
+        let tray = icon
+            .assume_sni_available(true)
+            .spawn()
+            .context("無法建立系統匣圖示")?;
+        let rules = Rules::load().unwrap_or_else(|e| warn_default(&e));
+        Ok(Self {
+            tray,
+            windows: Windows::connect()
+                .inspect_err(|e| eprintln!("{e:#}，不會依程式切換模式"))
+                .ok(),
+            screen,
+            engine: Engine::start(rules, local_minutes()?),
+            files,
+            is_paused: false,
+            wanted: None,
+            last_error: String::new(),
+        })
+    }
+
+    /// 只印出與上次不同的錯誤，避免每秒重複。
+    fn report(&mut self, result: Result<()>) {
+        let Err(e) = result else { return };
+        let text = format!("{e:#}");
+        if text != self.last_error {
+            eprintln!("{text}");
+            self.last_error = text;
+        }
+    }
+
+    fn show_brightness(&mut self) {
+        let brightness = self.screen.brightness();
+        self.tray.update(|icon| icon.brightness = brightness);
+    }
+
+    fn handle(&mut self, commands: impl IntoIterator<Item = Command>) -> ControlFlow<()> {
         // 連續捲動滾輪時合併成一次寫入
-        let mut delta = 0;
-        let mut result = Ok(());
-        let mut touched = false;
-        for command in first.into_iter().chain(rx.try_iter().collect::<Vec<_>>()) {
-            touched = true;
-            match command {
-                Command::Brightness(d) => delta += d,
-                Command::Profile(name) => result = screen.apply_profile(&name),
-                Command::Mode(mode) => result = screen.set_mode(mode),
-                Command::Pause(p) => paused = p,
-                Command::Open => result = config::launch(&[]),
-                Command::Quit => {
-                    tray.shutdown().wait();
+        let mut delta: i32 = 0;
+        for command in commands {
+            let result = match command {
+                Command::Brightness(step) => {
+                    delta = delta.saturating_add(step);
+                    Ok(())
+                }
+                Command::Profile(name) => self.screen.apply_profile(&name),
+                Command::Mode(mode) => self.screen.set_mode(mode),
+                Command::Pause(is_paused) => {
+                    self.is_paused = is_paused;
+                    Ok(())
+                }
+                Command::Open => config::launch(&[]),
+                Command::Quit => return ControlFlow::Break(()),
+            };
+            self.report(result);
+        }
+        if delta != 0 {
+            let result = self.screen.adjust_brightness(delta);
+            self.report(result);
+        }
+        self.show_brightness();
+        ControlFlow::Continue(())
+    }
+
+    fn reload_files(&mut self) {
+        let files = FileTimes::now();
+        let old = std::mem::replace(&mut self.files, files);
+        if files.profiles != old.profiles {
+            let result = self.reload_profiles();
+            self.report(result);
+        }
+        if files.rules != old.rules {
+            let result = self.reload_rules();
+            self.report(result);
+        }
+    }
+
+    fn reload_profiles(&mut self) -> Result<()> {
+        let names = profiles::names()?;
+        self.tray.update(|icon| icon.profiles = names);
+        Ok(())
+    }
+
+    fn reload_rules(&mut self) -> Result<()> {
+        self.engine.reload(Rules::load()?, local_minutes()?);
+        Ok(())
+    }
+
+    /// 錯誤代表 X11 連線中斷，通常是登出。
+    fn detect_app(&mut self) -> Result<()> {
+        let Some(windows) = &self.windows else {
+            return Ok(());
+        };
+        // 點選面板或桌面時沒有使用中的視窗，維持原狀
+        if let Some(classes) = windows.focused().context("X11 連線中斷")? {
+            self.wanted = self.engine.rules.mode_for(&classes);
+        }
+        Ok(())
+    }
+
+    fn run_rules(&mut self) -> Result<()> {
+        if self.is_paused || self.screen.is_resting() {
+            return Ok(());
+        }
+        let before = (self.engine.current.clone(), self.engine.apps.active);
+        let result = self
+            .engine
+            .step(&mut self.screen, local_minutes()?, self.wanted);
+        if before != (self.engine.current.clone(), self.engine.apps.active) {
+            self.show_brightness();
+        }
+        result
+    }
+
+    /// 每秒執行一次；回傳錯誤時應結束程式。
+    fn tick(&mut self) -> Result<()> {
+        self.reload_files();
+        // 登出後不要殘留，否則下次登入會無法啟動
+        self.detect_app()?;
+        let result = self.run_rules();
+        self.report(result);
+        Ok(())
+    }
+}
+
+/// 設定檔有問題時仍要能啟動，先用空的內容。
+fn warn_default<T: Default>(e: &anyhow::Error) -> T {
+    eprintln!("{e:#}");
+    T::default()
+}
+
+/// 執行背景程式，直到使用者結束或登出。
+pub fn run() -> Result<()> {
+    let _lock = config::acquire_daemon_lock()?;
+    let (tx, rx) = mpsc::channel();
+    let mut daemon = Daemon::new(tx)?;
+    let mut next_tick = Instant::now();
+    loop {
+        match rx.recv_timeout(next_tick.saturating_duration_since(Instant::now())) {
+            Ok(first) => {
+                let commands: Vec<_> = iter::once(first).chain(rx.try_iter()).collect();
+                if daemon.handle(commands).is_break() {
+                    daemon.tray.shutdown().wait();
                     return Ok(());
                 }
             }
-        }
-        if delta != 0 {
-            result = screen.adjust_brightness(delta);
-        }
-
-        if Instant::now() >= next_tick {
-            next_tick = Instant::now() + TICK;
-            let at = modified("automation.json");
-            if at != rules_at {
-                rules_at = at;
-                match Rules::load() {
-                    Ok(r) => engine.reload(r, local_minutes()),
-                    Err(e) => eprintln!("{e}"),
-                }
+            Err(RecvTimeoutError::Timeout) => {
+                next_tick = Instant::now() + TICK;
+                daemon.tick()?;
             }
-            let at = modified("profiles.json");
-            if at != profiles_at {
-                profiles_at = at;
-                tray.update(|t| t.profiles = profile_names());
-            }
-            if let Some(w) = &windows {
-                // 登出後不要殘留，否則下次登入會無法啟動
-                let focused = w.focused().map_err(|e| format!("X11 連線中斷：{e}"))?;
-                // 點選面板或桌面時沒有使用中的視窗，維持原狀
-                if let Some(classes) = focused {
-                    wanted = engine.rules.mode_for(&classes);
-                }
-            }
-            if !paused && !screen.resting() {
-                let before = (engine.current.clone(), engine.apps.active);
-                if let Err(e) = engine.step(&mut screen, local_minutes(), wanted) {
-                    result = Err(e);
-                }
-                touched |= before != (engine.current.clone(), engine.apps.active);
-            }
-        }
-
-        if touched {
-            let brightness = screen.brightness();
-            tray.update(|t| t.brightness = brightness);
-        }
-        if let Err(e) = result
-            && e != last_error
-        {
-            eprintln!("{e}");
-            last_error = e;
+            Err(RecvTimeoutError::Disconnected) => return Err(anyhow!("系統匣圖示已停止")),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use anyhow::bail;
+
     use super::*;
 
     #[derive(Default)]
@@ -395,21 +484,21 @@ mod tests {
         log: Vec<String>,
     }
     impl Display for Fake {
-        fn mode(&mut self) -> Result<i32, String> {
+        fn mode(&mut self) -> Result<i32> {
             Ok(self.mode)
         }
-        fn set_mode(&mut self, mode: i32) -> Result<(), String> {
+        fn set_mode(&mut self, mode: i32) -> Result<()> {
             self.log.push(format!("mode {mode}"));
             if self.fail {
-                return Err("拒絕".into());
+                bail!("拒絕");
             }
             self.mode = mode;
             Ok(())
         }
-        fn apply_profile(&mut self, name: &str) -> Result<(), String> {
+        fn apply_profile(&mut self, name: &str) -> Result<()> {
             self.log.push(name.into());
             if self.fail {
-                Err("離線".into())
+                Err(anyhow!("離線"))
             } else {
                 Ok(())
             }

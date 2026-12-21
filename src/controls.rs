@@ -2,12 +2,16 @@
 //!
 //! 編碼與電子紙共用 0x27，靠高位元組區分，必須整個 16 位元一起寫入。
 
+use anyhow::{Context, Result, bail};
+
+/// 選項清單中的一項。
 pub struct Choice {
     pub key: &'static str,
     pub value: i32,
     pub label: &'static str,
 }
 
+/// 項目的值型態。
 pub enum Kind {
     Range {
         min: i32,
@@ -22,6 +26,7 @@ pub enum Kind {
     ColorWeak,
 }
 
+/// 一個可調整的項目。
 pub struct Control {
     pub name: &'static str,
     pub code: u8,
@@ -29,7 +34,7 @@ pub struct Control {
     pub kind: Kind,
 }
 
-const fn c(key: &'static str, value: i32, label: &'static str) -> Choice {
+const fn option(key: &'static str, value: i32, label: &'static str) -> Choice {
     Choice { key, value, label }
 }
 const fn range(name: &'static str, code: u8, label: &'static str, max: i32) -> Control {
@@ -63,23 +68,25 @@ const fn switch(name: &'static str, code: u8, label: &'static str, on: i32, off:
     }
 }
 
+/// 需要 HDR 訊號才能切換的色彩模式。
 pub const HDR: i32 = 0x23;
 
+/// 所有項目，也是 `ma270u get` 的列出順序。
 pub static CONTROLS: &[Control] = &[
     choice(
         "mode",
         0xDC,
         "色彩模式",
         &[
-            c("coding", 0x0227, "編碼"),
-            c("epaper", 0x0427, "電子紙"),
-            c("mbook", 0x0F, "M-book"),
-            c("p3", 0x22, "Display P3"),
-            c("srgb", 0x0A, "sRGB"),
-            c("cinema", 0x32, "電影"),
-            c("game", 0x28, "遊戲"),
-            c("hdr", HDR, "HDR"),
-            c("user", 0x12, "使用者"),
+            option("coding", 0x0227, "編碼"),
+            option("epaper", 0x0427, "電子紙"),
+            option("mbook", 0x0F, "M-book"),
+            option("p3", 0x22, "Display P3"),
+            option("srgb", 0x0A, "sRGB"),
+            option("cinema", 0x32, "電影"),
+            option("game", 0x28, "遊戲"),
+            option("hdr", HDR, "HDR"),
+            option("user", 0x12, "使用者"),
         ],
     ),
     range("brightness", 0x10, "亮度", 100),
@@ -91,9 +98,9 @@ pub static CONTROLS: &[Control] = &[
         0x81,
         "智慧調光",
         &[
-            c("off", 0, "關閉"),
-            c("color", 1, "亮度＋色溫"),
-            c("brightness", 2, "僅亮度"),
+            option("off", 0, "關閉"),
+            option("color", 1, "亮度＋色溫"),
+            option("brightness", 2, "僅亮度"),
         ],
     ),
     Control {
@@ -108,11 +115,11 @@ pub static CONTROLS: &[Control] = &[
         0x94,
         "音效模式",
         &[
-            c("standard", 1, "標準"),
-            c("dialogue", 2, "對話"),
-            c("music", 3, "音樂"),
-            c("cinema", 4, "電影"),
-            c("game", 5, "遊戲"),
+            option("standard", 1, "標準"),
+            option("dialogue", 2, "對話"),
+            option("music", 3, "音樂"),
+            option("cinema", 4, "電影"),
+            option("game", 5, "遊戲"),
         ],
     ),
     switch("mute", 0x8D, "靜音", 1, 2),
@@ -121,10 +128,10 @@ pub static CONTROLS: &[Control] = &[
         0x60,
         "輸入源",
         &[
-            c("hdmi1", 0x11, "HDMI 1"),
-            c("hdmi2", 0x12, "HDMI 2"),
-            c("dp", 0x0F, "DisplayPort"),
-            c("usbc", 0x15, "USB-C（推測）"),
+            option("hdmi1", 0x11, "HDMI 1"),
+            option("hdmi2", 0x12, "HDMI 2"),
+            option("dp", 0x0F, "DisplayPort"),
+            option("usbc", 0x15, "USB-C（推測）"),
         ],
     ),
     choice(
@@ -132,9 +139,9 @@ pub static CONTROLS: &[Control] = &[
         0x86,
         "畫面縮放",
         &[
-            c("full", 2, "填滿"),
-            c("aspect", 5, "維持比例"),
-            c("square", 1, "方形"),
+            option("full", 2, "填滿"),
+            option("aspect", 5, "維持比例"),
+            option("square", 1, "方形"),
         ],
     ),
     choice(
@@ -142,9 +149,9 @@ pub static CONTROLS: &[Control] = &[
         0x5F,
         "色域",
         &[
-            c("native", 2, "原生"),
-            c("srgb", 0, "sRGB"),
-            c("p3", 3, "DCI-P3"),
+            option("native", 2, "原生"),
+            option("srgb", 0, "sRGB"),
+            option("p3", 3, "DCI-P3"),
         ],
     ),
     choice(
@@ -152,11 +159,11 @@ pub static CONTROLS: &[Control] = &[
         0x72,
         "Gamma",
         &[
-            c("1.8", 0x50, "1.8"),
-            c("2.0", 0x64, "2.0"),
-            c("2.2", 0x78, "2.2"),
-            c("2.4", 0x8C, "2.4"),
-            c("2.6", 0xA0, "2.6"),
+            option("1.8", 0x50, "1.8"),
+            option("2.0", 0x64, "2.0"),
+            option("2.2", 0x78, "2.2"),
+            option("2.4", 0x8C, "2.4"),
+            option("2.6", 0xA0, "2.6"),
         ],
     ),
     choice(
@@ -164,10 +171,10 @@ pub static CONTROLS: &[Control] = &[
         0x14,
         "色溫",
         &[
-            c("5000k", 0x04, "5000K"),
-            c("6500k", 0x05, "6500K"),
-            c("9300k", 0x08, "9300K"),
-            c("user", 0x0B, "使用者"),
+            option("5000k", 0x04, "5000K"),
+            option("6500k", 0x05, "6500K"),
+            option("9300k", 0x08, "9300K"),
+            option("user", 0x0B, "使用者"),
         ],
     ),
     range("red", 0x16, "紅色增益", 100),
@@ -197,9 +204,9 @@ pub static CONTROLS: &[Control] = &[
         0xF0,
         "AMA 反應速度",
         &[
-            c("off", 0, "關閉"),
-            c("high", 1, "高"),
-            c("premium", 2, "最高"),
+            option("off", 0, "關閉"),
+            option("high", 1, "高"),
+            option("premium", 2, "最高"),
         ],
     ),
     choice(
@@ -207,9 +214,9 @@ pub static CONTROLS: &[Control] = &[
         0xEE,
         "RGB 範圍",
         &[
-            c("auto", 2, "自動偵測"),
-            c("full", 0, "完整 0–255"),
-            c("limited", 1, "有限 16–235"),
+            option("auto", 2, "自動偵測"),
+            option("full", 0, "完整 0–255"),
+            option("limited", 1, "有限 16–235"),
         ],
     ),
     switch("backlight", 0x13, "背光控制（HDR）", 1, 0),
@@ -218,15 +225,15 @@ pub static CONTROLS: &[Control] = &[
         "input-scan",
         0xBE,
         "輸入源掃描時間",
-        &[c("short", 0, "短"), c("standard", 1, "標準")],
+        &[option("short", 0, "短"), option("standard", 1, "標準")],
     ),
     choice(
         "usbc-config",
         0x69,
         "USB-C 設定",
         &[
-            c("usb3", 1, "USB 3.2（4K 30 Hz）"),
-            c("usb2", 0, "USB 2.0（4K 60 Hz）"),
+            option("usb3", 1, "USB 3.2（4K 30 Hz）"),
+            option("usb2", 0, "USB 2.0（4K 60 Hz）"),
         ],
     ),
     switch("usbc-awake", 0x6A, "USB-C 保持喚醒", 1, 0),
@@ -238,24 +245,24 @@ pub static CONTROLS: &[Control] = &[
         0xCC,
         "OSD 語言",
         &[
-            c("zh-tw", 0x01, "繁體中文"),
-            c("en", 0x02, "English"),
-            c("fr", 0x03, "Français"),
-            c("de", 0x04, "Deutsch"),
-            c("it", 0x05, "Italiano"),
-            c("ja", 0x06, "日本語"),
-            c("ko", 0x07, "한국어"),
-            c("ru", 0x09, "Русский"),
-            c("es", 0x0A, "Español"),
-            c("sv", 0x0B, "Svenska"),
-            c("zh-cn", 0x0D, "简体中文"),
-            c("pt", 0x0E, "Português"),
-            c("ar", 0x0F, "العربية"),
-            c("cs", 0x12, "Čeština"),
-            c("nl", 0x14, "Nederlands"),
-            c("hu", 0x1A, "Magyar"),
-            c("pl", 0x1E, "Polski"),
-            c("ro", 0x1F, "Română"),
+            option("zh-tw", 0x01, "繁體中文"),
+            option("en", 0x02, "English"),
+            option("fr", 0x03, "Français"),
+            option("de", 0x04, "Deutsch"),
+            option("it", 0x05, "Italiano"),
+            option("ja", 0x06, "日本語"),
+            option("ko", 0x07, "한국어"),
+            option("ru", 0x09, "Русский"),
+            option("es", 0x0A, "Español"),
+            option("sv", 0x0B, "Svenska"),
+            option("zh-cn", 0x0D, "简体中文"),
+            option("pt", 0x0E, "Português"),
+            option("ar", 0x0F, "العربية"),
+            option("cs", 0x12, "Čeština"),
+            option("nl", 0x14, "Nederlands"),
+            option("hu", 0x1A, "Magyar"),
+            option("pl", 0x1E, "Polski"),
+            option("ro", 0x1F, "Română"),
         ],
     ),
 ];
@@ -270,16 +277,30 @@ pub const PROFILE_KEYS: &[&str] = &[
     "lowblue",
 ];
 
+/// 依名稱尋找；用於使用者輸入與設定檔。
 pub fn find(name: &str) -> Option<&'static Control> {
     CONTROLS.iter().find(|c| c.name == name)
 }
 
-/// 用於程式內部寫死的名稱。
+/// 色彩模式的選項。
+pub fn modes() -> &'static [Choice] {
+    match find("mode").map(|control| &control.kind) {
+        Some(Kind::Choice(list)) => list,
+        _ => &[],
+    }
+}
+
+/// 用於程式內部寫死的名稱；外部輸入請用 `find`。
+#[expect(
+    clippy::panic,
+    reason = "名稱都是程式內的常數，寫錯會在第一次執行時就發現"
+)]
 pub fn get(name: &str) -> &'static Control {
     find(name).unwrap_or_else(|| panic!("未定義的項目 {name}"))
 }
 
 impl Control {
+    /// 滑桿的範圍；選項與開關沒有範圍。
     pub fn bounds(&self) -> (i32, i32) {
         match self.kind {
             Kind::Range { min, max } => (min, max),
@@ -288,7 +309,7 @@ impl Control {
         }
     }
 
-    pub fn allows(&self, v: i32) -> bool {
+    fn allows(&self, v: i32) -> bool {
         match self.kind {
             Kind::Choice(list) => list.iter().any(|c| c.value == v),
             Kind::Switch { on, off } => v == on || v == off,
@@ -312,11 +333,19 @@ impl Control {
         }
     }
 
-    pub fn encode(&self, v: i32) -> u16 {
+    /// 轉成要寫入螢幕的值；不在允許範圍內時回傳 None。
+    pub fn encode(&self, value: i32) -> Option<u16> {
+        if !self.allows(value) {
+            return None;
+        }
         match self.kind {
-            Kind::ColorWeak if v == 0 => 0,
-            Kind::ColorWeak => (v.unsigned_abs() as u16) << 8 | if v < 0 { 3 } else { 4 },
-            _ => v as u16,
+            Kind::ColorWeak if value == 0 => Some(0),
+            Kind::ColorWeak => {
+                let level = u8::try_from(value.unsigned_abs()).ok()?;
+                let color = if value < 0 { 3 } else { 4 };
+                Some(u16::from_be_bytes([level, color]))
+            }
+            _ => u16::try_from(value).ok(),
         }
     }
 
@@ -328,6 +357,7 @@ impl Control {
         }
     }
 
+    /// 給人看的值。
     pub fn describe(&self, v: i32) -> String {
         match self.kind {
             Kind::Choice(list) => match list.iter().find(|c| c.value == v) {
@@ -344,54 +374,53 @@ impl Control {
     }
 
     /// 解析命令列的值；`current` 只在 +5 / -5 這種相對值時呼叫。
-    pub fn parse(
-        &self,
-        text: &str,
-        current: impl FnOnce() -> Result<i32, String>,
-    ) -> Result<i32, String> {
+    pub fn parse(&self, text: &str, current: impl FnOnce() -> Result<i32>) -> Result<i32> {
         match self.kind {
-            Kind::Choice(list) => list
-                .iter()
-                .find(|c| c.key == text)
-                .map(|c| c.value)
-                .ok_or_else(|| {
-                    format!(
-                        "可用的值：{}",
-                        list.iter().map(|c| c.key).collect::<Vec<_>>().join(", ")
-                    )
-                }),
+            Kind::Choice(list) => match list.iter().find(|choice| choice.key == text) {
+                Some(choice) => Ok(choice.value),
+                None => bail!("可用的值：{}", keys(list)),
+            },
             Kind::Switch { on, off } => match text {
                 "on" => Ok(on),
                 "off" => Ok(off),
-                _ => Err("可用的值：on, off".into()),
+                _ => bail!("可用的值：on, off"),
             },
             Kind::ColorWeak => {
-                let level = |s: &str| {
-                    s.parse::<u8>()
-                        .ok()
-                        .filter(|n| (1..=10).contains(n))
-                        .map(i32::from)
-                };
-                if text == "off" {
-                    Some(0)
-                } else if let Some(n) = text.strip_prefix("red") {
-                    level(n).map(|n| -n)
-                } else {
-                    text.strip_prefix("green").and_then(level)
-                }
-                .ok_or_else(|| "可用的值：off、red1–red10、green1–green10".into())
+                parse_color_weak(text).context("可用的值：off、red1–red10、green1–green10")
             }
             Kind::Range { min, max } => {
-                let n: i32 = text
+                let number: i32 = text
                     .parse()
-                    .map_err(|_| format!("需要 {min}–{max} 的數字，或 +5 / -5"))?;
+                    .with_context(|| format!("需要 {min}–{max} 的數字，或 +5 / -5"))?;
                 if text.starts_with(['+', '-']) {
-                    Ok(current()?.saturating_add(n).clamp(min, max))
+                    Ok(current()?.saturating_add(number).clamp(min, max))
                 } else {
-                    Ok(n)
+                    Ok(number)
                 }
             }
         }
+    }
+}
+
+/// 以逗號列出選項的英文代號。
+pub fn keys(list: &[Choice]) -> String {
+    list.iter()
+        .map(|choice| choice.key)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn parse_color_weak(text: &str) -> Option<i32> {
+    let level = |digits: &str| {
+        let level: i32 = digits.parse().ok()?;
+        (1..=10).contains(&level).then_some(level)
+    };
+    if text == "off" {
+        return Some(0);
+    }
+    match text.strip_prefix("red") {
+        Some(digits) => level(digits).map(|level| -level),
+        None => text.strip_prefix("green").and_then(level),
     }
 }
 
@@ -399,8 +428,8 @@ impl Control {
 mod tests {
     use super::*;
 
-    fn parse(name: &str, text: &str, cur: i32) -> Result<i32, String> {
-        get(name).parse(text, || Ok(cur))
+    fn parse(name: &str, text: &str, cur: i32) -> Option<i32> {
+        get(name).parse(text, || Ok(cur)).ok()
     }
 
     #[test]
@@ -421,10 +450,10 @@ mod tests {
     #[test]
     fn color_weakness_round_trip() {
         let w = get("colorweak");
-        assert_eq!(w.encode(-5), 0x0503);
-        assert_eq!(w.encode(10), 0x0A04);
+        assert_eq!(w.encode(-5), Some(0x0503));
+        assert_eq!(w.encode(10), Some(0x0A04));
         for v in -10..=10 {
-            assert_eq!(w.decode(w.encode(v)), v);
+            assert_eq!(w.encode(v).map(|raw| w.decode(raw)), Some(v));
         }
     }
 
@@ -436,17 +465,29 @@ mod tests {
 
     #[test]
     fn parsing() {
-        assert_eq!(parse("brightness", "60", 0), Ok(60));
-        assert_eq!(parse("brightness", "+5", 98), Ok(100));
-        assert_eq!(parse("bi-sens", "-9", 3), Ok(1));
-        assert_eq!(parse("mode", "coding", 0), Ok(0x0227));
-        assert_eq!(parse("colorweak", "red3", 0), Ok(-3));
-        assert!(parse("colorweak", "red11", 0).is_err());
-        assert!(parse("colorweak", "blue3", 0).is_err());
-        assert!(parse("mode", "bogus", 0).is_err());
-        assert!(parse("brightness", "abc", 0).is_err());
-        assert!(!get("volume").allows(60));
-        assert!(!get("bi-sens").allows(0));
-        assert!(!get("mode").allows(0x27));
+        assert_eq!(parse("brightness", "60", 0), Some(60));
+        assert_eq!(parse("brightness", "+5", 98), Some(100));
+        assert_eq!(parse("bi-sens", "-9", 3), Some(1));
+        assert_eq!(parse("mode", "coding", 0), Some(0x0227));
+        assert_eq!(parse("colorweak", "red3", 0), Some(-3));
+        assert!(parse("colorweak", "red11", 0).is_none());
+        assert!(parse("colorweak", "blue3", 0).is_none());
+        assert!(parse("mode", "bogus", 0).is_none());
+        assert!(parse("brightness", "abc", 0).is_none());
+        assert!(parse("mute", "maybe", 0).is_none());
+        let offline = get("volume").parse("+1", || bail!("螢幕離線"));
+        assert!(offline.is_err(), "讀不到目前的值時不可猜測");
+    }
+
+    #[test]
+    fn modes_are_listed() {
+        assert!(modes().iter().any(|mode| mode.value == HDR));
+    }
+
+    #[test]
+    fn out_of_range_is_not_encoded() {
+        assert_eq!(get("volume").encode(60), None);
+        assert_eq!(get("bi-sens").encode(0), None);
+        assert_eq!(get("mode").encode(0x27), None);
     }
 }

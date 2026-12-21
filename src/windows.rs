@@ -1,10 +1,12 @@
 //! 透過 X11 查詢使用中的視窗。Wayland 不允許程式取得這項資訊。
 
+use anyhow::{Context, Result};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyError;
 use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt, Window};
 use x11rb::rust_connection::RustConnection;
 
+/// 與 X11 伺服器的連線。
 pub struct Windows {
     conn: RustConnection,
     root: Window,
@@ -13,22 +15,24 @@ pub struct Windows {
 }
 
 impl Windows {
-    pub fn connect() -> Result<Self, String> {
-        let open = || -> Result<Self, Box<dyn std::error::Error>> {
-            let (conn, screen) = x11rb::connect(None)?;
-            let root = conn.setup().roots[screen].root;
-            let atom = |name: &[u8]| -> Result<Atom, Box<dyn std::error::Error>> {
-                Ok(conn.intern_atom(false, name)?.reply()?.atom)
-            };
-            let (active, clients) = (atom(b"_NET_ACTIVE_WINDOW")?, atom(b"_NET_CLIENT_LIST")?);
-            Ok(Self {
-                conn,
-                root,
-                active,
-                clients,
-            })
-        };
-        open().map_err(|e| format!("無法連線到 X11：{e}"))
+    /// 連線到 DISPLAY 指定的 X11 伺服器。
+    pub fn connect() -> Result<Self> {
+        Self::open().context("無法連線到 X11")
+    }
+
+    fn open() -> Result<Self> {
+        let (conn, screen) = x11rb::connect(None)?;
+        let root = conn.setup().roots.get(screen).context("找不到螢幕")?.root;
+        let atom =
+            |name: &[u8]| -> Result<Atom> { Ok(conn.intern_atom(false, name)?.reply()?.atom) };
+        let active = atom(b"_NET_ACTIVE_WINDOW")?;
+        let clients = atom(b"_NET_CLIENT_LIST")?;
+        Ok(Self {
+            conn,
+            root,
+            active,
+            clients,
+        })
     }
 
     fn list(&self, atom: Atom) -> Result<Vec<Window>, ReplyError> {
