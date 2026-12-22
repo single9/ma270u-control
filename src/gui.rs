@@ -792,11 +792,11 @@ fn button(label: &str) -> gtk::Button {
 }
 
 fn delete_button() -> gtk::Button {
+    // Text instead of user-trash-symbolic: some icon themes (e.g. elementary-xfce) render that SVG blank under GTK 4.22
     gtk::Button::builder()
-        .icon_name("user-trash-symbolic")
-        .tooltip_text(tr("Delete"))
+        .label(tr("Delete"))
         .valign(gtk::Align::Center)
-        .css_classes(["flat", "circular"])
+        .css_classes(["flat"])
         .build()
 }
 
