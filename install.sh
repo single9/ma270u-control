@@ -19,6 +19,9 @@ enter_release() {
         die "Release binaries are x86_64 Linux only. Clone the repository and run ./install.sh to build from source."
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
+    # Exiting from a signal trap runs the EXIT trap; dash does not run it for signals by itself.
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     cd "$tmp"
     echo "Downloading $release_url/$archive.tar.gz"
     curl -fsSLO --proto '=https' "$release_url/$archive.tar.gz"
@@ -40,9 +43,10 @@ build() {
 # enough: also look for a function that libadwaita 1.7 added.
 check_runtime() {
     adw="$(ldd "$1" | awk '/libadwaita-1/ { print $3 }')"
-    if ! "$1" --version >/dev/null || ! grep -q adw_toggle_group_get_type "$adw" 2>/dev/null; then
+    "$1" --version >/dev/null ||
+        die "The program cannot run on this system (missing or older runtime libraries). It needs Debian 13, Ubuntu 25.04, Fedora 42 or later."
+    LC_ALL=C grep -aq adw_toggle_group_get_type "$adw" 2>/dev/null ||
         die "The program cannot run on this system. It needs libadwaita 1.7 or later (Debian 13, Ubuntu 25.04, Fedora 42 or later)."
-    fi
 }
 
 install_files() {
