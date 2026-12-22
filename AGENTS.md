@@ -58,9 +58,13 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 
 ## 發行
 
-發行會公開給所有人，推送標籤前先徵得使用者同意。
+推送到 `main` 就可能公開發行，推送前先徵得使用者同意。`release.yml` 在檢查通過後，由 git-cliff 依照上次標籤之後的 commit 決定版號，更新 `Cargo.toml`、`Cargo.lock` 與 `CHANGELOG.md`，提交回 `main` 並建立標籤和 GitHub Release。這些檔案的版號與變更記錄不要手動修改；發行後先 `git pull` 再繼續開發。
 
-1. 更新 `Cargo.toml` 的 `version`，執行 `cargo check` 同步 `Cargo.lock`，提交並推送到 `main`。
-2. 推送同版本的標籤，例如 `v0.3.0`。`release.yml` 會檢查、編譯並建立 GitHub Release；標籤與 `Cargo.toml` 不符時會失敗。
+commit 類型決定是否發行，標題會直接成為變更記錄：
+
+- `feat`：升次版號 (0.2.0 → 0.3.0)。
+- `fix`、`perf`、`revert`：升修訂號 (0.2.0 → 0.2.1)。
+- 破壞性變更 (`!` 或 `BREAKING CHANGE`)：任何類型都會發行，升次版號。
+- 其他類型 (`docs`、`ci`、`chore`、`refactor` 等)：不發行，也不列入變更記錄。只影響開發者的修正不要用 `fix`。
 
 壓縮檔名稱 `ma270u-x86_64-linux` 同時寫在 `release.yml` 和 `install.sh`，修改時要一起改。
