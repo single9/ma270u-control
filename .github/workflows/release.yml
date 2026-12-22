@@ -1,17 +1,20 @@
 name: Release
 
 # Every push to main is checked. If it contains commits worth releasing (see cliff.toml), the version
-# is bumped, committed and tagged, and a release is published.
+# is bumped, committed and tagged, and a release is published. A `v*` tag pushed by hand (such as
+# v1.0.0) is released as it is.
 on:
   push:
     branches: [main]
+    tags: ['v[0-9]*']
 
 permissions:
   contents: read
 
-# Never run two releases at once; a newer push waits for the current one.
+# One release per ref at a time; a newer push waits for the current one. Keyed by ref so that a
+# manual tag pushed together with main cannot cancel, or be cancelled by, a waiting main run.
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
 
 env:
   ARCHIVE: ma270u-x86_64-linux
@@ -34,7 +37,18 @@ jobs:
       - name: Bump the version and write the changelog
         id: prepare
         run: |
-          tag="$(./prepare-release.sh NOTES.md)"
+          set -o pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+            version="$(sed -n '/^\[package\]$/,/^\[/ s/^version = "\(.*\)"$/\1/p' Cargo.toml)"
+            if [ "$tag" != "v$version" ]; then
+              echo "::error::Tag $tag does not match version $version in Cargo.toml"
+              exit 1
+            fi
+            git-cliff --current --strip all | sed '1,/^## /d' > NOTES.md
+          else
+            tag="$(./prepare-release.sh NOTES.md)"
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Next release: ${tag:-none}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
@@ -78,7 +92,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: archive
-          path: ma270u-x86_64-linux.tar.gz*
+          path: ${{ env.ARCHIVE }}.tar.gz*
           if-no-files-found: error
 
   publish:
@@ -98,8 +112,10 @@ jobs:
           name: archive
           path: dist
       # Fails if main has moved on in the meantime; the run for the newer push then releases everything.
-      # Pushes made with the workflow token do not start another run.
+      # Pushes made with the workflow token do not start another run, so this tag is not released twice.
+      # A tag pushed by hand already points at the commit to release.
       - name: Commit and tag
+        if: github.ref_type != 'tag'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

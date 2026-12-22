@@ -10,7 +10,7 @@ tag="$(git-cliff --bumped-version)"
 [ "$tag" != "$last" ] || exit 0
 
 version="${tag#v}"
-sed -i "s/^version = \".*\"\$/version = \"$version\"/" Cargo.toml
+sed -i "/^\[package\]$/,/^\[/ s/^version = \".*\"\$/version = \"$version\"/" Cargo.toml
 sed -i "/^name = \"ma270u\"\$/{n;s/.*/version = \"$version\"/}" Cargo.lock
 git-cliff --tag "$tag" --output CHANGELOG.md
 git-cliff --tag "$tag" --unreleased --strip all | sed '1,/^## /d' > "$1"

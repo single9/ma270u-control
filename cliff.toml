@@ -36,7 +36,7 @@ commit_parsers = [
     { message = "^fix", group = "<!-- 1 -->Bug Fixes" },
     { message = "^perf", group = "<!-- 2 -->Performance" },
     { message = "^revert", group = "<!-- 3 -->Reverts" },
-    { message = "^\\w+(\\(.*\\))?!:", group = "<!-- 4 -->Other Changes" },
+    { message = "^\\w+(\\([^)]*\\))?!:", group = "<!-- 4 -->Other Changes" },
     { footer = "^BREAKING[ -]CHANGE", group = "<!-- 4 -->Other Changes" },
     { message = ".*", skip = true },
 ]
