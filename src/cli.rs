@@ -54,8 +54,9 @@ fn unsupported(value: &str) -> String {
 }
 
 /// Take `--lang` before the subcommand, returning the language and remaining arguments; the last one wins.
-pub fn split_lang(mut args: &[String]) -> Result<(Language, &[String]), LangError> {
-    let mut lang = Language::Auto;
+/// The language is `None` when the option is absent, unlike an explicit `--lang auto`.
+pub fn split_lang(mut args: &[String]) -> Result<(Option<Language>, &[String]), LangError> {
+    let mut lang = None;
     while let Some((first, mut rest)) = args.split_first() {
         let value = if first == "--lang" {
             let (value, after) = rest.split_first().ok_or(LangError::Missing)?;
@@ -66,7 +67,8 @@ pub fn split_lang(mut args: &[String]) -> Result<(Language, &[String]), LangErro
         } else {
             break;
         };
-        lang = Language::parse(value).ok_or_else(|| LangError::Invalid(value.into()))?;
+        let parsed = Language::parse(value).ok_or_else(|| LangError::Invalid(value.into()))?;
+        lang = Some(parsed);
         args = rest;
     }
     Ok((lang, args))
@@ -260,7 +262,7 @@ mod tests {
         assert!(profile(&["save"]).is_err(), "missing name");
     }
 
-    fn split(args: &[&str]) -> Result<(Language, Vec<String>), LangError> {
+    fn split(args: &[&str]) -> Result<(Option<Language>, Vec<String>), LangError> {
         let args: Vec<String> = args.iter().map(|arg| (*arg).into()).collect();
         split_lang(&args).map(|(lang, rest)| (lang, rest.to_vec()))
     }
@@ -268,13 +270,20 @@ mod tests {
     #[test]
     fn lang_option_is_split_from_the_command() {
         let get = vec!["get".to_string()];
-        assert_eq!(split(&["get"]), Ok((Language::Auto, get.clone())));
+        assert_eq!(split(&["get"]), Ok((None, get.clone())));
+        assert_eq!(
+            split(&["--lang", "auto", "get"]),
+            Ok((Some(Language::Auto), get.clone()))
+        );
         assert_eq!(
             split(&["--lang", "en", "get"]),
-            Ok((Language::En, get.clone()))
+            Ok((Some(Language::En), get.clone()))
         );
-        assert_eq!(split(&["--lang=en", "get"]), Ok((Language::En, get)));
-        assert_eq!(split(&["--lang", "zh-TW"]), Ok((Language::ZhTw, vec![])));
+        assert_eq!(split(&["--lang=en", "get"]), Ok((Some(Language::En), get)));
+        assert_eq!(
+            split(&["--lang", "zh-TW"]),
+            Ok((Some(Language::ZhTw), vec![]))
+        );
         assert_eq!(split(&["--lang"]), Err(LangError::Missing));
         for args in [&["--lang", "fr"][..], &["--lang=fr"]] {
             assert_eq!(split(args), Err(LangError::Invalid("fr".into())));

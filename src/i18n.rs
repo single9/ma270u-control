@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::env;
 use std::sync::OnceLock;
 
+use anyhow::Result;
+
 use crate::config;
 
 type Catalog = HashMap<String, String>;
@@ -161,7 +163,8 @@ fn wants_zh_tw(var: impl Fn(&str) -> Option<String>) -> bool {
         if is_traditional_chinese(item) {
             return true;
         }
-        if item.starts_with("en") || item == "C" || item == "POSIX" {
+        let item = item.to_ascii_lowercase();
+        if item.starts_with("en") || item == "c" || item == "posix" {
             return false;
         }
     }
@@ -171,10 +174,9 @@ fn wants_zh_tw(var: impl Fn(&str) -> Option<String>) -> bool {
         .is_some_and(|locale| is_traditional_chinese(&locale))
 }
 
-/// Check the command-line option, the saved setting, then the environment variables.
-fn use_zh_tw(cli: Language, saved: Language, var: impl Fn(&str) -> Option<String>) -> bool {
-    let chosen = if cli == Language::Auto { saved } else { cli };
-    match chosen {
+/// Check the command-line option, then the saved setting; `Auto` follows the environment variables.
+fn use_zh_tw(cli: Option<Language>, saved: Language, var: impl Fn(&str) -> Option<String>) -> bool {
+    match cli.unwrap_or(saved) {
         Language::Auto => wants_zh_tw(var),
         Language::En => false,
         Language::ZhTw => true,
@@ -191,18 +193,21 @@ fn env_var(name: &str) -> Option<String> {
 
 /// Set the language of this process; must be called before the first [`tr`] or [`tf`].
 ///
-/// The saved setting is used when `lang` is [`Language::Auto`].
-pub fn init(lang: Language) {
+/// The saved setting is read only when `cli` is `None`; `Some(Language::Auto)` ignores it.
+///
+/// # Errors
+///
+/// Returns why the saved setting could not be read. The language is set even then, from the
+/// environment variables, so the caller can report the error in that language.
+pub fn init(cli: Option<Language>) -> Result<()> {
     // Read the settings before initializing the translation table: error messages use the table too
-    let saved = match lang {
-        Language::Auto => config::language().unwrap_or_else(|e| {
-            let error = format!("{e:#}");
-            eprintln!("{}", tf("Error: {error}", &[("error", &error)]));
-            Language::Auto
-        }),
-        Language::En | Language::ZhTw => Language::Auto,
+    let saved = match cli {
+        None => config::language(),
+        Some(lang) => Ok(lang),
     };
-    CATALOG.get_or_init(|| load(use_zh_tw(lang, saved, env_var)));
+    let lang = saved.as_ref().copied().unwrap_or_default();
+    CATALOG.get_or_init(|| load(use_zh_tw(cli, lang, env_var)));
+    saved.map(drop)
 }
 
 /// Translation table for the current locale; uses only environment variables if [`init`] was not called.
@@ -306,6 +311,8 @@ msgstr ""
         assert!(detect(&[("LANGUAGE", "zh_TW:en"), ("LANG", "C")]));
         assert!(!detect(&[("LANGUAGE", "en:zh_TW"), ("LANG", "zh_TW")]));
         assert!(!detect(&[("LANGUAGE", "C:zh_TW")]));
+        assert!(!detect(&[("LANGUAGE", "EN:zh_TW")]));
+        assert!(!detect(&[("LANGUAGE", "posix:zh_TW")]));
         assert!(detect(&[("LANGUAGE", "fr:zh_TW")]));
         assert!(detect(&[("LANGUAGE", "fr"), ("LANG", "zh_TW")]));
         assert!(!detect(&[("LC_ALL", "C"), ("LC_MESSAGES", "zh_TW")]));
@@ -350,12 +357,14 @@ msgstr ""
         use Language::{Auto, En, ZhTw};
         let zh_env = |_: &str| Some("zh_TW".to_string());
         let en_env = |_: &str| Some("en".to_string());
-        assert!(!use_zh_tw(En, ZhTw, zh_env));
-        assert!(use_zh_tw(ZhTw, En, en_env));
-        assert!(!use_zh_tw(Auto, En, zh_env));
-        assert!(use_zh_tw(Auto, ZhTw, en_env));
-        assert!(use_zh_tw(Auto, Auto, zh_env));
-        assert!(!use_zh_tw(Auto, Auto, en_env));
+        assert!(!use_zh_tw(Some(En), ZhTw, zh_env));
+        assert!(use_zh_tw(Some(ZhTw), En, en_env));
+        assert!(use_zh_tw(Some(Auto), En, zh_env));
+        assert!(!use_zh_tw(Some(Auto), ZhTw, en_env));
+        assert!(!use_zh_tw(None, En, zh_env));
+        assert!(use_zh_tw(None, ZhTw, en_env));
+        assert!(use_zh_tw(None, Auto, zh_env));
+        assert!(!use_zh_tw(None, Auto, en_env));
     }
 
     #[test]

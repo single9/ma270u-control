@@ -23,11 +23,11 @@ fn main() -> ExitCode {
     let (lang, args) = match cli::split_lang(&args) {
         Ok(split) => split,
         Err(e) => {
-            i18n::init(Language::Auto);
+            init_language(None, &[]);
             return fail(&e.message());
         }
     };
-    i18n::init(lang);
+    init_language(lang, args);
     if args.is_empty() {
         return gui::run();
     }
@@ -37,7 +37,20 @@ fn main() -> ExitCode {
     }
 }
 
-fn fail(error: &str) -> ExitCode {
+/// Set the UI language and report an unreadable setting, unless the `lang` command will do so.
+fn init_language(lang: Option<Language>, args: &[String]) {
+    if let Err(e) = i18n::init(lang)
+        && args.first().is_none_or(|command| command != "lang")
+    {
+        report(&format!("{e:#}"));
+    }
+}
+
+fn report(error: &str) {
     eprintln!("{}", i18n::tf("Error: {error}", &[("error", error)]));
+}
+
+fn fail(error: &str) -> ExitCode {
+    report(error);
     ExitCode::FAILURE
 }

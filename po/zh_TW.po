@@ -72,7 +72,7 @@ msgid "{key} {label}: {value}"
 msgstr "{key} {label}：{value}"
 
 msgid "{label} is not supported in the current mode"
-msgstr "目前模式不支援{label}"
+msgstr "目前模式不支援 {label}"
 
 msgid "{name}: {value}"
 msgstr "{name}：{value}"
@@ -510,13 +510,13 @@ msgid "The monitor settings keep changing; try saving again later"
 msgstr "螢幕的設定一直在變動，請稍後再儲存"
 
 msgid "Failed to read {label}"
-msgstr "讀取{label}失敗"
+msgstr "讀取 {label} 失敗"
 
 msgid "{label}: value {value} is not allowed"
 msgstr "{label}：不允許的值 {value}"
 
 msgid "Failed to write {label}"
-msgstr "{label}寫入失敗"
+msgstr "{label} 寫入失敗"
 
 msgid "The monitor did not accept {label}: {value} (an HDR signal is required)"
 msgstr "螢幕沒有接受 {label}：{value}，需要 HDR 訊號"
@@ -558,10 +558,10 @@ msgid "Restart the app to apply the language change"
 msgstr "重新開啟應用程式後套用語言變更"
 
 msgid "--lang needs a value: auto, en or zh-TW"
-msgstr "`--lang` 需要指定值：`auto`、`en` 或 `zh-TW`"
+msgstr "--lang 需要指定值：auto、en 或 zh-TW"
 
 msgid "Unsupported language \"{value}\"; use auto, en or zh-TW"
-msgstr "不支援的語言「{value}」；請使用 `auto`、`en` 或 `zh-TW`"
+msgstr "不支援的語言「{value}」；請使用 auto、en 或 zh-TW"
 
 msgid "Unsupported pixel format"
 msgstr "不支援的像素格式"
