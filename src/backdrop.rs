@@ -113,15 +113,19 @@ fn saturate([r, g, b]: Pixel) -> Pixel {
     [r, g, b].map(|value| (gray + (value - gray) * SATURATION).clamp(0.0, 255.0))
 }
 
-fn texture(image: &Image) -> gdk::Texture {
-    gdk::MemoryTexture::new(
+/// `None` for an empty image, which GDK does not accept.
+fn texture(image: &Image) -> Option<gdk::Texture> {
+    if image.width == 0 || image.height == 0 {
+        return None;
+    }
+    let texture = gdk::MemoryTexture::new(
         image.width as i32,
         image.height as i32,
         gdk::MemoryFormat::R8g8b8,
         &glib::Bytes::from_owned(image.rgb()),
         image.width * 3,
-    )
-    .upcast()
+    );
+    Some(texture.upcast())
 }
 
 /// Whether translucent surfaces are wanted; high contrast mode needs solid backgrounds.
@@ -129,8 +133,23 @@ pub fn is_wanted() -> bool {
     !adw::StyleManager::default().is_high_contrast()
 }
 
-/// Blurred picture that stretches with its container.
-pub fn frosted(shot: &Shot) -> gdk::Texture {
+/// Whether GTK talks to an X server, including XWayland only when that backend was chosen.
+pub fn is_x11() -> bool {
+    gdk::Display::default().is_some_and(|d| d.type_().name() == "GdkX11Display")
+}
+
+/// Whether translucent windows show what is beneath them.
+pub fn is_composited() -> bool {
+    gdk::Display::default().is_some_and(|d| d.is_composited())
+}
+
+/// Whether frosted glass can and should be drawn. Uncomposited windows would capture themselves.
+pub fn is_available() -> bool {
+    is_x11() && is_composited() && is_wanted()
+}
+
+/// Blurred picture that stretches with its container; `None` if the capture is empty.
+pub fn frosted(shot: &Shot) -> Option<gdk::Texture> {
     texture(&Image::frosted(shot))
 }
 
@@ -151,22 +170,29 @@ pub fn layered(
 
 /// Blurred desktop background that stays in place while the window moves over it.
 pub struct DesktopGlass {
+    /// Layer to put beneath the window content.
     pub layer: gtk::Fixed,
     picture: gtk::Picture,
-    /// Window position on the screen, in screen pixels
-    origin: Cell<(i32, i32)>,
+    /// Size of the captured desktop, in screen pixels
+    image_size: Cell<(i32, i32)>,
+    /// Window position on the screen, in screen pixels; unknown until tracked
+    origin: Cell<Option<(i32, i32)>>,
 }
 
 impl DesktopGlass {
+    /// Create an empty layer; nothing is drawn before [`Self::start`].
     pub fn new() -> Rc<Self> {
         let layer = gtk::Fixed::new();
         let picture = gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Fill)
+            // Hidden until placed, so that it never shows at the wrong position
+            .visible(false)
             .build();
         layer.put(&picture, 0.0, 0.0);
         Rc::new(Self {
             layer,
             picture,
+            image_size: Cell::default(),
             origin: Cell::default(),
         })
     }
@@ -174,8 +200,7 @@ impl DesktopGlass {
     /// Fill the layer once the window of the given class appears. Without X11 or a compositor
     /// the layer stays empty and the window keeps its solid background.
     pub fn start(self: &Rc<Self>, class: &'static str) {
-        let is_composited = gdk::Display::default().is_some_and(|d| d.is_composited());
-        if !is_wanted() || !is_composited {
+        if !is_available() {
             return;
         }
         let (tx, rx) = async_channel::bounded(1);
@@ -200,32 +225,33 @@ impl DesktopGlass {
         });
     }
 
-    fn fill(&self, (width, height): (i32, i32), image: &Image) {
-        let scale = self.layer.scale_factor().max(1);
-        self.picture.set_size_request(width / scale, height / scale);
-        self.picture.set_paintable(Some(&texture(image)));
+    fn fill(&self, size: (i32, i32), image: &Image) {
+        self.image_size.set(size);
+        self.picture.set_paintable(texture(image).as_ref());
     }
 
     /// Wait for the window to appear, then follow its position.
     fn track(self: &Rc<Self>, class: &'static str) {
-        let Ok(windows) = Windows::connect() else {
+        // Without tracking the picture stays hidden and the window keeps its solid background
+        let Ok(connection) = Windows::connect() else {
             return;
         };
-        let mut windows = Some(windows);
+        let mut connection = Some(connection);
         let glass = Rc::downgrade(self);
         let deadline = Instant::now() + Duration::from_secs(5);
         glib::timeout_add_local(Duration::from_millis(30), move || {
-            let (Some(glass), Some(found)) = (glass.upgrade(), windows.as_ref()) else {
+            let (Some(glass), Some(windows)) = (glass.upgrade(), connection.as_ref()) else {
                 return glib::ControlFlow::Break;
             };
-            match found.find(class) {
+            match windows.find(class) {
                 Ok(None) if Instant::now() < deadline => return glib::ControlFlow::Continue,
                 Ok(Some(window)) => {
-                    if let Some(tracker) = windows.take().and_then(|w| w.track(window).ok()) {
+                    // A window that cannot be tracked leaves the picture hidden
+                    if let Some(tracker) = connection.take().and_then(|w| w.track(window).ok()) {
                         glass.follow(tracker);
                     }
                 }
-                // Not found in time or disconnected: the picture just stays where it is
+                // Not found in time or disconnected: the picture stays hidden
                 Ok(None) | Err(_) => {}
             }
             glib::ControlFlow::Break
@@ -233,10 +259,17 @@ impl DesktopGlass {
     }
 
     fn follow(self: &Rc<Self>, tracker: Tracker) {
+        // On failure the next move reports the position
         if let Ok(origin) = tracker.origin() {
-            self.origin.set(origin);
+            self.origin.set(Some(origin));
             self.place();
         }
+        let glass = Rc::downgrade(self);
+        self.layer.connect_scale_factor_notify(move |_| {
+            if let Some(glass) = glass.upgrade() {
+                glass.place();
+            }
+        });
         // The shadow around the window disappears when maximized, which moves the content
         if let Some(surface) = self.layer.native().and_then(|native| native.surface()) {
             let glass = Rc::downgrade(self);
@@ -249,32 +282,27 @@ impl DesktopGlass {
                 });
             });
         }
-        let (tx, rx) = async_channel::unbounded();
-        // Ends when the X11 connection breaks or the UI is gone
-        thread::spawn(move || {
-            while let Ok(origin) = tracker.wait() {
-                if tx.send_blocking(origin).is_err() {
-                    return;
-                }
-            }
-        });
+        let rx = watch(tracker);
         let glass = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             while let Ok(origin) = rx.recv().await {
                 let Some(glass) = glass.upgrade() else { return };
-                glass.origin.set(origin);
+                glass.origin.set(Some(origin));
                 glass.place();
             }
         });
     }
 
     fn place(&self) {
-        let Some(native) = self.layer.native() else {
+        let (Some(native), Some((x, y))) = (self.layer.native(), self.origin.get()) else {
             return;
         };
         let (inset_x, inset_y) = native.surface_transform();
-        let scale = f64::from(self.layer.scale_factor().max(1));
-        let (x, y) = self.origin.get();
+        let factor = self.layer.scale_factor().max(1);
+        let (width, height) = self.image_size.get();
+        self.picture
+            .set_size_request(width / factor, height / factor);
+        let scale = f64::from(factor);
         let offset = graphene::Point::new(
             -(f64::from(x) / scale + inset_x) as f32,
             -(f64::from(y) / scale + inset_y) as f32,
@@ -282,7 +310,22 @@ impl DesktopGlass {
         let transform = gsk::Transform::new().translate(&offset);
         self.layer
             .set_child_transform(&self.picture, Some(&transform));
+        self.picture.set_visible(true);
     }
+}
+
+/// Send the window position after every move, from a thread that blocks on X11 events.
+fn watch(tracker: Tracker) -> async_channel::Receiver<(i32, i32)> {
+    let (tx, rx) = async_channel::unbounded();
+    // Ends when the X11 connection breaks or the UI is gone
+    thread::spawn(move || {
+        while let Ok(origin) = tracker.wait() {
+            if tx.send_blocking(origin).is_err() {
+                return;
+            }
+        }
+    });
+    rx
 }
 
 #[cfg(test)]

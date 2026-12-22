@@ -19,12 +19,43 @@ use crate::{backdrop, config, profiles};
 
 const APP_ID: &str = "local.ma270u.Panel";
 
+/// The rounded sheet that carries everything on the panel, and the blurred screen beneath it.
+#[derive(Clone)]
+struct Glass {
+    picture: gtk::Picture,
+    sheet: gtk::Overlay,
+}
+
+impl Glass {
+    fn new(content: &gtk::Box) -> Self {
+        let picture = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Fill)
+            .build();
+        content.add_css_class("glass-tint");
+        let sheet = backdrop::layered(&picture, content);
+        sheet.add_css_class("glass-sheet");
+        if !backdrop::is_composited() {
+            sheet.add_css_class("square");
+        }
+        Self { picture, sheet }
+    }
+
+    /// Show the frosted picture; without one the sheet is solid.
+    fn show(&self, texture: Option<&gtk::gdk::Texture>) {
+        self.picture.set_paintable(texture);
+        if texture.is_some() {
+            self.sheet.add_css_class("frosted");
+        } else {
+            self.sheet.remove_css_class("frosted");
+        }
+    }
+}
+
 struct Panel {
     window: gtk::ApplicationWindow,
     sliders: Vec<(&'static Control, gtk::Scale)>,
     modes: Rc<ModeTiles>,
-    /// Blurred screen contents beneath the panel
-    glass: gtk::Picture,
+    glass: Glass,
     status: gtk::Label,
     spinner: gtk::Spinner,
     /// Updating the widgets must not trigger writes
@@ -35,35 +66,20 @@ struct Panel {
 impl Panel {
     fn build(app: &adw::Application) -> Rc<Self> {
         let content = gtk::Box::new(gtk::Orientation::Vertical, 14);
-        let glass = gtk::Picture::builder()
-            .content_fit(gtk::ContentFit::Fill)
-            .build();
+        let glass = Glass::new(&content);
         let panel = Rc::new(Self {
             window: gtk::ApplicationWindow::builder()
                 .application(app)
                 .title(tr("MA270U Panel"))
                 .decorated(false)
                 .resizable(false)
-                .child(&sheet(&glass, &content))
+                .child(&glass.sheet)
                 .css_classes(["glass-panel"])
                 .build(),
-            sliders: QUICK_KEYS
-                .iter()
-                .map(|name| {
-                    let control = controls::get(name);
-                    let scale = widgets::slider(control);
-                    // Until the value has been read from the monitor
-                    scale.set_sensitive(false);
-                    (control, scale)
-                })
-                .collect(),
+            sliders: quick_sliders(),
             modes: ModeTiles::new(),
             glass,
-            status: gtk::Label::builder()
-                .wrap(true)
-                .max_width_chars(30)
-                .visible(false)
-                .build(),
+            status: status_label(),
             spinner: gtk::Spinner::builder()
                 .halign(gtk::Align::End)
                 .visible(false)
@@ -289,8 +305,10 @@ impl Panel {
 
     /// Show only after moving next to the pointer, to avoid flashing somewhere else first.
     fn present(&self) {
-        let Ok(windows) = Windows::connect() else {
-            // Wayland does not let applications choose their window position
+        self.glass.show(None);
+        // Wayland does not let applications choose their window position
+        let windows = backdrop::is_x11().then(Windows::connect);
+        let Some(Ok(windows)) = windows else {
             self.window.present();
             return;
         };
@@ -307,10 +325,11 @@ impl Panel {
                 Ok(None) => {}
                 // Still transparent, so the capture shows what is beneath
                 Ok(Some(area)) => {
-                    if backdrop::is_wanted()
+                    // A failed capture only costs the effect: the sheet stays solid
+                    if backdrop::is_available()
                         && let Ok(shot) = windows.capture_screen(area)
                     {
-                        glass.set_paintable(Some(&backdrop::frosted(&shot)));
+                        glass.show(backdrop::frosted(&shot).as_ref());
                     }
                 }
                 Err(e) => eprintln!("{e:#}"),
@@ -321,15 +340,25 @@ impl Panel {
     }
 }
 
-/// The rounded sheet that carries everything on the panel.
-fn sheet(glass: &gtk::Picture, content: &gtk::Box) -> gtk::Overlay {
-    content.add_css_class("glass-tint");
-    let sheet = backdrop::layered(glass, content);
-    sheet.add_css_class("glass-sheet");
-    if !gtk::gdk::Display::default().is_some_and(|d| d.is_composited()) {
-        sheet.add_css_class("square");
-    }
-    sheet
+/// Disabled until the values have been read from the monitor.
+fn quick_sliders() -> Vec<(&'static Control, gtk::Scale)> {
+    QUICK_KEYS
+        .iter()
+        .map(|name| {
+            let control = controls::get(name);
+            let scale = widgets::slider(control);
+            scale.set_sensitive(false);
+            (control, scale)
+        })
+        .collect()
+}
+
+fn status_label() -> gtk::Label {
+    gtk::Label::builder()
+        .wrap(true)
+        .max_width_chars(30)
+        .visible(false)
+        .build()
 }
 
 /// Content beneath a small heading.
@@ -346,9 +375,10 @@ fn section(title: &str, child: &impl IsA<gtk::Widget>) -> gtk::Box {
 /// Icon, name and current value above the slider.
 fn slider_block(control: &Control, scale: &gtk::Scale) -> gtk::Box {
     let icon = match control.name {
-        "brightness" => "display-brightness-symbolic",
-        "lowblue" => "weather-clear-night-symbolic",
-        _ => "audio-volume-high-symbolic",
+        "brightness" => Some("display-brightness-symbolic"),
+        "lowblue" => Some("weather-clear-night-symbolic"),
+        "volume" => Some("audio-volume-high-symbolic"),
+        _ => None,
     };
     let name = gtk::Label::builder()
         .label(control.display_label())
@@ -360,13 +390,21 @@ fn slider_block(control: &Control, scale: &gtk::Scale) -> gtk::Box {
     value.add_css_class("numeric");
     value.add_css_class("dim-label");
     let label = value.clone();
-    let show = move |scale: &gtk::Scale| label.set_label(&scale.value().round().to_string());
+    let show = move |scale: &gtk::Scale| {
+        if scale.is_sensitive() {
+            label.set_label(&scale.value().round().to_string());
+        } else {
+            label.set_label("—");
+        }
+    };
     let show_change = show.clone();
     scale.connect_value_changed(show_change);
     // A value equal to the initial one emits no change
     scale.connect_sensitive_notify(show);
     let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    header.append(&gtk::Image::from_icon_name(icon));
+    if let Some(icon) = icon {
+        header.append(&gtk::Image::from_icon_name(icon));
+    }
     header.append(&name);
     header.append(&value);
     let block = gtk::Box::new(gtk::Orientation::Vertical, 2);

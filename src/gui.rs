@@ -51,11 +51,9 @@ struct Ui {
 }
 
 impl Ui {
-    fn build(app: &adw::Application) -> Rc<Self> {
+    fn new(app: &adw::Application) -> Self {
         let queue = Arc::new(Queue::default());
         let stack = adw::ViewStack::builder().enable_transitions(true).build();
-        let toasts = adw::ToastOverlay::new();
-        toasts.set_child(Some(&stack));
         let sidebar = gtk::ListBox::builder()
             .css_classes(["navigation-sidebar"])
             .build();
@@ -64,22 +62,18 @@ impl Ui {
             .build();
         let spinner = gtk::Spinner::builder().visible(false).build();
         let glass = DesktopGlass::new();
-        let panes = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        panes.append(&sidebar_pane(&sidebar));
-        panes.append(&content_pane(&queue, &spinner, &banner, &stack, &toasts));
-        let ui = Rc::new(Self {
+        Self {
             window: adw::ApplicationWindow::builder()
                 .application(app)
                 .title(tr("MA270U Control"))
                 .default_width(880)
                 .default_height(780)
-                .content(&backdrop::layered(&glass.layer, &panes))
                 .build(),
             stack,
             sidebar,
             banner,
             glass,
-            toasts,
+            toasts: adw::ToastOverlay::new(),
             profile_page: adw::PreferencesPage::new(),
             profile_group: RefCell::default(),
             auto_page: adw::PreferencesPage::new(),
@@ -88,13 +82,56 @@ impl Ui {
             spinner,
             is_loading: Cell::new(false),
             queue,
-        });
+        }
+    }
+
+    fn build(app: &adw::Application) -> Rc<Self> {
+        let ui = Rc::new(Self::new(app));
+        let panes = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        panes.append(&sidebar_pane(&ui.sidebar));
+        panes.append(&ui.content_pane());
+        ui.window
+            .set_content(Some(&backdrop::layered(&ui.glass.layer, &panes)));
         ui.window.add_css_class("glass-window");
         ui.add_pages();
         ui.connect_sidebar();
         ui.glass.start(APP_ID);
         ui.start_worker();
         ui
+    }
+
+    /// Header bar with the page title, error banner and the pages.
+    fn content_pane(&self) -> adw::ToolbarView {
+        self.toasts.set_child(Some(&self.stack));
+        let reload = gtk::Button::builder()
+            .icon_name("view-refresh-symbolic")
+            .tooltip_text(tr("Reload monitor settings"))
+            .build();
+        let jobs = self.queue.clone();
+        reload.connect_clicked(move |_| jobs.submit(Job::Read));
+        let jobs = self.queue.clone();
+        self.banner
+            .connect_button_clicked(move |_| jobs.submit(Job::Read));
+        let title = adw::WindowTitle::default();
+        let shown = title.clone();
+        self.stack.connect_visible_child_notify(move |stack| {
+            let page = stack.visible_child().map(|child| stack.page(&child));
+            shown.set_title(&page.and_then(|page| page.title()).unwrap_or_default());
+        });
+        let header = adw::HeaderBar::builder()
+            .show_start_title_buttons(false)
+            .title_widget(&title)
+            .build();
+        header.pack_start(&reload);
+        header.pack_start(&self.spinner);
+        let view = adw::ToolbarView::builder()
+            .content(&self.toasts)
+            .hexpand(true)
+            .css_classes(["glass-content"])
+            .build();
+        view.add_top_bar(&header);
+        view.add_top_bar(&self.banner);
+        view
     }
 
     fn add_pages(self: &Rc<Self>) {
@@ -324,6 +361,7 @@ impl Ui {
             .title(tr("Interface Language"))
             .model(&gtk::StringList::new(&labels))
             .build();
+        // A broken file shows as the system default; saving a choice reports the error
         let saved = config::language().unwrap_or_default();
         let index = CHOICES.iter().position(|lang| *lang == saved);
         row.set_selected(index.unwrap_or_default() as u32);
@@ -658,11 +696,12 @@ impl Ui {
                 continue;
             }
             let value = values.get(*name).copied();
-            let (as_widget, kind): (&gtk::Widget, _) = match widget {
-                Widget::Scale(w) => (w.upcast_ref(), &controls::get(name).kind),
-                Widget::Combo(w) => (w.upcast_ref(), &controls::get(name).kind),
-                Widget::Switch(w) => (w.upcast_ref(), &controls::get(name).kind),
-                Widget::Modes(w) => (w.grid.upcast_ref(), &controls::get(name).kind),
+            let kind = &controls::get(name).kind;
+            let as_widget: &gtk::Widget = match widget {
+                Widget::Scale(w) => w.upcast_ref(),
+                Widget::Combo(w) => w.upcast_ref(),
+                Widget::Switch(w) => w.upcast_ref(),
+                Widget::Modes(w) => w.grid.upcast_ref(),
             };
             as_widget.set_sensitive(value.is_some());
             let Some(value) = value else { continue };
@@ -781,44 +820,6 @@ fn sidebar_pane(sidebar: &gtk::ListBox) -> adw::ToolbarView {
         .css_classes(["glass-sidebar"])
         .build();
     view.add_top_bar(&header);
-    view
-}
-
-/// Header bar with the page title, error banner and the pages.
-fn content_pane(
-    queue: &Arc<Queue>,
-    spinner: &gtk::Spinner,
-    banner: &adw::Banner,
-    stack: &adw::ViewStack,
-    content: &impl IsA<gtk::Widget>,
-) -> adw::ToolbarView {
-    let reload = gtk::Button::builder()
-        .icon_name("view-refresh-symbolic")
-        .tooltip_text(tr("Reload monitor settings"))
-        .build();
-    let jobs = queue.clone();
-    reload.connect_clicked(move |_| jobs.submit(Job::Read));
-    let jobs = queue.clone();
-    banner.connect_button_clicked(move |_| jobs.submit(Job::Read));
-    let title = adw::WindowTitle::default();
-    let shown = title.clone();
-    stack.connect_visible_child_notify(move |stack| {
-        let page = stack.visible_child().map(|child| stack.page(&child));
-        shown.set_title(&page.and_then(|page| page.title()).unwrap_or_default());
-    });
-    let header = adw::HeaderBar::builder()
-        .show_start_title_buttons(false)
-        .title_widget(&title)
-        .build();
-    header.pack_start(&reload);
-    header.pack_start(spinner);
-    let view = adw::ToolbarView::builder()
-        .content(content)
-        .hexpand(true)
-        .css_classes(["glass-content"])
-        .build();
-    view.add_top_bar(&header);
-    view.add_top_bar(banner);
     view
 }
 
