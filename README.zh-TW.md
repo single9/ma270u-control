@@ -4,6 +4,10 @@
 
 在 Linux 上調整 BenQ MA270U 的圖形介面與命令列工具。官方 Display Pilot 2 的 Linux 版不支援這台螢幕。
 
+![主視窗與系統匣小面板](docs/screenshot-zh-TW.png)
+
+目前只支援 MA270U。其他機型的同一個 VCP 碼可能是不同功能；如果你有其他機型並願意實機測試，歡迎開 issue。
+
 程式直接透過 `/dev/i2c-*` 與螢幕溝通 (DDC/CI)，不需要 `ddcutil` 或 Python。
 
 ## 安裝

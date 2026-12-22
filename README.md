@@ -4,6 +4,10 @@ English | [繁體中文](README.zh-TW.md)
 
 A GUI and command-line tool for adjusting the BenQ MA270U on Linux. The Linux version of the official Display Pilot 2 does not support this monitor.
 
+![Main window and tray panel](docs/screenshot-en.png)
+
+Only the MA270U is supported. Other models may use the same VCP codes for different functions; if you own one and can test on it, please open an issue.
+
 The program talks to the monitor directly over `/dev/i2c-*` (DDC/CI); it needs neither `ddcutil` nor Python.
 
 ## Installation
