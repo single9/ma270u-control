@@ -55,3 +55,12 @@ Rust 程式裡使用者看得到的介面、命令列與錯誤字串，一律寫
 ```bash
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
+
+## 發行
+
+發行會公開給所有人，推送標籤前先徵得使用者同意。
+
+1. 更新 `Cargo.toml` 的 `version`，執行 `cargo check` 同步 `Cargo.lock`，提交並推送到 `main`。
+2. 推送同版本的標籤，例如 `v0.3.0`。`release.yml` 會檢查、編譯並建立 GitHub Release；標籤與 `Cargo.toml` 不符時會失敗。
+
+壓縮檔名稱 `ma270u-x86_64-linux` 同時寫在 `release.yml` 和 `install.sh`，修改時要一起改。

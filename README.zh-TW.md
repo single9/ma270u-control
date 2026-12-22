@@ -12,24 +12,29 @@
 
 ## 安裝
 
-執行時需要 GTK 4.12 以上和 libadwaita 1.7 以上，編譯時另外需要 Rust 與開發套件：
+需要 GTK 4.12 以上和 libadwaita 1.7 以上 (Debian 13、Ubuntu 25.04、Fedora 42 或更新版本)。安裝最新的發行版本 (x86_64)：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/single9/ma270u-control/main/install.sh | sh
+```
+
+會驗證下載檔案的校驗碼，安裝到 `~/.local/bin/ma270u`，並加入應用程式選單。再執行一次即可更新。也可以從 [Releases](https://github.com/single9/ma270u-control/releases) 下載壓縮檔，執行裡面的 `install.sh`。
+
+### 從原始碼編譯
+
+需要 Rust 與開發套件。在 clone 下來的專案裡，`install.sh` 會編譯程式並安裝到相同位置：
 
 ```bash
 sudo apt install libgtk-4-dev libadwaita-1-dev
 ./install.sh
 ```
 
-會安裝到 `~/.local/bin/ma270u`，並加入應用程式選單。
-
 ### 裝置權限
 
-系統若裝有 `ddcutil` 套件，權限已經設定好。沒有的話：
+系統若裝有 `ddcutil` 套件，權限已經設定好。沒有的話，安裝時加上 `--udev`，會用 `sudo` 安裝 `data/60-ma270u-i2c.rules`，並在現在和每次開機時載入 `i2c-dev` 模組：
 
 ```bash
-sudo install -m644 data/60-ma270u-i2c.rules /etc/udev/rules.d/
-echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf
-sudo modprobe i2c-dev
-sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=i2c-dev
+curl -fsSL https://raw.githubusercontent.com/single9/ma270u-control/main/install.sh | sh -s -- --udev
 ```
 
 ## 使用

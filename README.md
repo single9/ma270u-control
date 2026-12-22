@@ -12,24 +12,29 @@ The program talks to the monitor directly over `/dev/i2c-*` (DDC/CI); it needs n
 
 ## Installation
 
-Running it requires GTK 4.12 or later and libadwaita 1.7 or later. Building it additionally requires Rust and the development packages:
+Requires GTK 4.12 or later and libadwaita 1.7 or later (Debian 13, Ubuntu 25.04, Fedora 42 or later). Install the latest release (x86_64):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/single9/ma270u-control/main/install.sh | sh
+```
+
+This verifies the download's checksum, installs to `~/.local/bin/ma270u` and adds an entry to the application menu. Run it again to update. You can also download the archive from [Releases](https://github.com/single9/ma270u-control/releases) and run the `install.sh` inside it.
+
+### Building from source
+
+Requires Rust and the development packages. In a clone of this repository, `install.sh` builds the program and installs it to the same place:
 
 ```bash
 sudo apt install libgtk-4-dev libadwaita-1-dev
 ./install.sh
 ```
 
-This installs to `~/.local/bin/ma270u` and adds an entry to the application menu.
-
 ### Device permissions
 
-If the `ddcutil` package is installed, permissions are already set up. Otherwise:
+If the `ddcutil` package is installed, permissions are already set up. Otherwise, add `--udev` when installing. It uses `sudo` to install `data/60-ma270u-i2c.rules` and to load the `i2c-dev` module now and at every boot:
 
 ```bash
-sudo install -m644 data/60-ma270u-i2c.rules /etc/udev/rules.d/
-echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf
-sudo modprobe i2c-dev
-sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=i2c-dev
+curl -fsSL https://raw.githubusercontent.com/single9/ma270u-control/main/install.sh | sh -s -- --udev
 ```
 
 ## Usage

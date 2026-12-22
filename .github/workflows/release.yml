@@ -1,0 +1,72 @@
+name: Release
+
+# Pushing a `v*` tag publishes a release. A manual run only builds the archive.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    runs-on: ubuntu-latest
+    # Same container as CI. Its glibc and libadwaita are the oldest the binary runs on.
+    container: rust:1-trixie
+    env:
+      ARCHIVE: ma270u-x86_64-linux
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches Cargo.toml
+        if: github.ref_type == 'tag'
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+      - run: apt-get update && apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev
+      - run: cargo build --release --locked
+      - name: Package
+        run: |
+          mkdir "$ARCHIVE"
+          cp -r target/release/ma270u install.sh data LICENSE README.md README.zh-TW.md "$ARCHIVE"
+          tar --owner=0 --group=0 -czf "$ARCHIVE.tar.gz" "$ARCHIVE"
+          sha256sum "$ARCHIVE.tar.gz" > "$ARCHIVE.tar.gz.sha256"
+      - name: Install from the archive
+        run: |
+          HOME="$(mktemp -d)"
+          export HOME
+          "$ARCHIVE/install.sh"
+          "$HOME/.local/bin/ma270u" --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: ma270u-x86_64-linux.tar.gz*
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          case "$GITHUB_REF_NAME" in
+            *-*) prerelease=true ;;
+            *) prerelease=false ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" ma270u-x86_64-linux.tar.gz* \
+            --verify-tag --generate-notes --prerelease="$prerelease"
