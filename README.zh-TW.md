@@ -18,7 +18,7 @@
 curl -fsSL https://raw.githubusercontent.com/single9/ma270u-control/main/install.sh | sh
 ```
 
-會驗證下載檔案的校驗碼，安裝到 `~/.local/bin/ma270u`，並加入應用程式選單。再執行一次即可更新。也可以從 [Releases](https://github.com/single9/ma270u-control/releases) 下載壓縮檔，執行裡面的 `install.sh`。
+會驗證下載檔案的檢查碼，安裝到 `~/.local/bin/ma270u`，並加入應用程式選單。再執行一次即可更新。也可以從 [Releases](https://github.com/single9/ma270u-control/releases) 下載壓縮檔，執行裡面的 `install.sh`。
 
 ### 從原始碼編譯
 

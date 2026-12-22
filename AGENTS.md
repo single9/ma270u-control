@@ -1,70 +1,72 @@
 # ma270u-control
 
-BenQ MA270U 的 Linux 控制工具。程式結構與已知限制見 `README.md`。
+Linux control tool for the BenQ MA270U. See `README.md` for program structure and known limitations.
 
-## 實機安全
+## Hardware safety
 
-`cargo test` 不會碰到螢幕；`ma270u set`、`profile apply` 和 `tray` 會直接改變使用者正在看的畫面。
+`cargo test` does not touch the monitor; `ma270u set`, `profile apply` and `tray` change the screen the user is looking at.
 
-- 測介面或指令流程時，設定 `MA270U_DRY_RUN=1`，只印出要寫入的值。
-- 需要實機寫入時，先用 `ma270u get` 存下所有值，測完逐項還原，再比對前後輸出。智慧調光 (`bi`) 開啟時亮度會自行漂移，亮度不同不代表還原失敗。
-- `input` 和 `usbc-config` 可能讓畫面消失或 USB 裝置斷線，寫入前先徵得使用者同意。
-- 把 `XDG_CONFIG_HOME` 指到暫存目錄，保護使用者的情境與自動化規則。`tray` 只能執行一份，先確認使用者沒有正在使用。
+- When testing the UI or command flows, set `MA270U_DRY_RUN=1`, which only prints the values that would be written.
+- When a real hardware write is needed, first save all values with `ma270u get`, restore them one by one afterwards, then compare the output before and after. With Brightness Intelligence (`bi`) on, brightness drifts by itself, so a different brightness does not mean the restore failed.
+- `input` and `usbc-config` can blank the screen or disconnect USB devices; get the user's consent before writing them.
+- Point `XDG_CONFIG_HOME` at a temporary directory to protect the user's profiles and automation rules. Only one `tray` can run, so first make sure the user is not using it.
 
-介面流程測試需要桌面與螢幕，預設略過。修改 `src/gui.rs` 後執行：
+The UI flow test needs a desktop and a monitor and is skipped by default. After changing `src/gui.rs`, run:
 
 ```bash
 XDG_CONFIG_HOME=$(mktemp -d) MA270U_DRY_RUN=1 cargo test gui_flow -- --ignored --nocapture
 ```
 
-## 新增螢幕設定
+## Adding monitor settings
 
-VCP 碼必須有來源 (硬體實機驗證或 DDC/CI 規格)，推測的值要在標籤和 `README.md` 標明。螢幕會默默丟棄不接受的寫入，所以一律透過 `Monitor::write` 寫入並讀回確認。
+VCP codes need a source (verified on real hardware, or the DDC/CI specification); mark guessed values as such in the label and in `README.md`. The monitor silently drops writes it does not accept, so always write through `Monitor::write`, which reads the value back to confirm it.
 
 ## Rust
 
-lint 已強制不用 `unsafe` 和不可 panic。lint 管不到的部分：
+Lints already forbid `unsafe` and panicking code. What they do not cover:
 
-- 例外用 `#[expect(clippy::<lint>, reason = "...")]`，限縮到單一函式。
-- 錯誤用 `anyhow`，以 `.context()` 說明在做什麼時失敗。刻意忽略的 `Result` 要註解原因。
-- 函式約 40 行以內；公開項目寫 Rustdoc。
-- 行為修改要補單元測試，包含錯誤路徑。等待明確的條件而不是固定時間；路徑等環境資訊用參數傳入。
-- 新增相依套件時，在 commit 說明原因。
+- Make exceptions with `#[expect(clippy::<lint>, reason = "...")]`, scoped to a single function.
+- Use `anyhow` for errors, with `.context()` saying what was being done when it failed. Comment why when a `Result` is deliberately ignored.
+- Keep functions to about 40 lines; write Rustdoc for public items.
+- Behaviour changes need unit tests, including error paths. Wait for a definite condition, not a fixed time; pass environment details such as paths in as parameters.
+- When adding a dependency, explain why in the commit.
 
-審查程式碼或遇到上面沒涵蓋的情況時，依照 Rust API Guidelines 與周邊程式的既有寫法。
+When reviewing code, or for cases not covered above, follow the Rust API Guidelines and the conventions of the surrounding code.
 
-## 中文
+## Languages
 
-程式註解、Rustdoc 與 `README.md` 使用英文；`README.zh-TW.md` 與 `po/zh_TW.po` 使用台灣正體中文。兩份 README 修改其中一份時同步另一份。
+Code comments, Rustdoc and `README.md` are in English; `README.zh-TW.md` and `po/zh_TW.po` are in Traditional Chinese as used in Taiwan. When you change one README, update the other.
 
-Rust 程式裡使用者看得到的介面、命令列與錯誤字串，一律寫成英文 `msgid` 並經過 `tr` 或 `tf`，繁體中文翻譯放在 `po/zh_TW.po`。新增或修改字串時，同時更新 `po/ma270u.pot` 與 `po/zh_TW.po`。
+Every user-visible UI, command line and error string in Rust code is an English `msgid` passed through `tr` or `tf`, with its Traditional Chinese translation in `po/zh_TW.po`. When you add or change a string, update both `po/ma270u.pot` and `po/zh_TW.po`.
 
-中文內容 (包含翻譯) 的排版規則：
+Typography rules for Chinese content, including translations:
 
-- 括號用半形，左括號前留一個空格，內側不留：`背光控制 (HDR)`。
-- 中文與英文、數字、行內程式碼之間留一個空格；標點用全形，引號用「」。
-- 檔名、路徑、指令和識別字以反引號包裹。
-- 「項目」指設定項 (item)，project 寫「專案」；螢幕的設定編號稱為「VCP 碼」。
+- Use half-width parentheses, with a space before the opening one and none inside: `背光控制 (HDR)`.
+- Put a space between Chinese and Latin letters, digits or inline code; use full-width punctuation, and 「」 for quotation marks.
+- In Markdown documents, wrap file names, paths, commands and identifiers in backticks. This does not apply to plain-text CLI messages such as stderr output.
+- 「項目」 means a setting (item); write 「專案」 for a project; the monitor's setting numbers are called 「VCP 碼」.
 
-撰寫整段文件或不確定用語時，使用台灣慣用的技術詞彙，避免中國大陸用語。
+When writing whole passages or unsure of a term, use the technical vocabulary common in Taiwan and avoid Mainland China usage.
 
-## 提交
+## Commits
 
-以下全部通過才提交；commit message 使用英文的 Conventional Commits 格式。
+Commit only when all of these pass; write commit messages in English as Conventional Commits.
 
 ```bash
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-## 發行
+## Releases
 
-推送到 `main` 就可能公開發行，推送前先徵得使用者同意。`release.yml` 在檢查通過後，由 git-cliff 依照上次標籤之後的 commit 決定版號，更新 `Cargo.toml`、`Cargo.lock` 與 `CHANGELOG.md`，提交回 `main` 並建立標籤和 GitHub Release。這些檔案的版號與變更記錄不要手動修改；發行後先 `git pull` 再繼續開發。
+Pushing to `main` can publish a release, so get the user's consent before pushing. After the checks pass, `release.yml` has `git-cliff` pick the version from the commits since the last tag, updates `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md`, commits them back to `main`, and creates the tag and GitHub Release. Do not edit the versions or changelog in these files by hand; after a release, `git pull` before continuing.
 
-commit 類型決定是否發行，標題會直接成為變更記錄：
+The commit type decides whether a release happens, and the subject goes straight into the changelog:
 
-- `feat`：升次版號 (0.2.0 → 0.3.0)。
-- `fix`、`perf`、`revert`：升修訂號 (0.2.0 → 0.2.1)。
-- 破壞性變更 (`!` 或 `BREAKING CHANGE`)：任何類型都會發行，升次版號。
-- 其他類型 (`docs`、`ci`、`chore`、`refactor` 等)：不發行，也不列入變更記錄。只影響開發者的修正不要用 `fix`。
+- `feat`: bumps the minor version (0.2.0 → 0.3.0).
+- `fix`, `perf`, `revert`: bump the patch version (0.2.0 → 0.2.1).
+- Breaking changes (`!` or `BREAKING CHANGE`): any type releases; bumps the minor version.
+- Other types (`docs`, `ci`, `chore`, `refactor`, etc.): no release and no changelog entry. Do not use `fix` for fixes that only affect developers.
 
-壓縮檔名稱 `ma270u-x86_64-linux` 同時寫在 `release.yml` 和 `install.sh`，修改時要一起改。
+Going to 1.0.0 is manual, and the one case where you edit these files yourself: set the version in `Cargo.toml` and `Cargo.lock`, run `git-cliff --tag v1.0.0 --output CHANGELOG.md`, commit as `chore(release): v1.0.0`, tag that commit `v1.0.0`, and run `git push --atomic origin main v1.0.0`. `release.yml` releases a pushed `v*` tag as it is, after checking that it matches `Cargo.toml`.
+
+The archive name `ma270u-x86_64-linux` appears in both `release.yml` and `install.sh`; change them together.
