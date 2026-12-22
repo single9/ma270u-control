@@ -1,6 +1,6 @@
 [package]
 name = "ma270u"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 description = "Linux control tool for the BenQ MA270U monitor (DDC/CI)"
 license = "MIT"
