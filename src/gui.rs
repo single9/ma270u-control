@@ -13,12 +13,14 @@ use anyhow::Error;
 use gtk::glib;
 
 use crate::automation::{Rules, format_time, parse_time};
+use crate::backdrop::DesktopGlass;
 use crate::controls::{self, Choice, Control, Kind};
 use crate::i18n::{Language, tr};
 use crate::monitor::{Monitor, Values};
+use crate::widgets::{self, ModeTiles};
 use crate::windows::Windows;
 use crate::worker::{self, Event, Job, Queue};
-use crate::{config, profiles};
+use crate::{backdrop, config, profiles};
 
 const APP_ID: &str = "local.ma270u.Control";
 
@@ -26,11 +28,15 @@ enum Widget {
     Scale(gtk::Scale),
     Combo(adw::ComboRow),
     Switch(adw::SwitchRow),
+    Modes(Rc<ModeTiles>),
 }
 
 struct Ui {
     window: adw::ApplicationWindow,
     stack: adw::ViewStack,
+    sidebar: gtk::ListBox,
+    /// Shown as long as the monitor cannot be read
+    banner: adw::Banner,
     toasts: adw::ToastOverlay,
     profile_page: adw::PreferencesPage,
     profile_group: RefCell<Option<adw::PreferencesGroup>>,
@@ -38,6 +44,7 @@ struct Ui {
     auto_groups: RefCell<Vec<adw::PreferencesGroup>>,
     widgets: RefCell<HashMap<&'static str, Widget>>,
     spinner: gtk::Spinner,
+    glass: Rc<DesktopGlass>,
     /// Updating the widgets must not trigger writes
     is_loading: Cell<bool>,
     queue: Arc<Queue>,
@@ -46,19 +53,32 @@ struct Ui {
 impl Ui {
     fn build(app: &adw::Application) -> Rc<Self> {
         let queue = Arc::new(Queue::default());
-        let stack = adw::ViewStack::new();
+        let stack = adw::ViewStack::builder().enable_transitions(true).build();
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&stack));
+        let sidebar = gtk::ListBox::builder()
+            .css_classes(["navigation-sidebar"])
+            .build();
+        let banner = adw::Banner::builder()
+            .button_label(tr("Reload monitor settings"))
+            .build();
         let spinner = gtk::Spinner::builder().visible(false).build();
+        let glass = DesktopGlass::new();
+        let panes = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        panes.append(&sidebar_pane(&sidebar));
+        panes.append(&content_pane(&queue, &spinner, &banner, &stack, &toasts));
         let ui = Rc::new(Self {
             window: adw::ApplicationWindow::builder()
                 .application(app)
                 .title(tr("MA270U Control"))
-                .default_width(600)
-                .default_height(760)
-                .content(&frame(&queue, &spinner, &stack, &toasts))
+                .default_width(880)
+                .default_height(780)
+                .content(&backdrop::layered(&glass.layer, &panes))
                 .build(),
             stack,
+            sidebar,
+            banner,
+            glass,
             toasts,
             profile_page: adw::PreferencesPage::new(),
             profile_group: RefCell::default(),
@@ -69,23 +89,70 @@ impl Ui {
             is_loading: Cell::new(false),
             queue,
         });
+        ui.window.add_css_class("glass-window");
         ui.add_pages();
+        ui.connect_sidebar();
+        ui.glass.start(APP_ID);
         ui.start_worker();
         ui
     }
 
     fn add_pages(self: &Rc<Self>) {
         let pages = [
-            (self.basic_page(), "basic", tr("Basic")),
-            (self.color_page(), "color", tr("Advanced Color")),
-            (self.profile_page.clone(), "profile", tr("Profiles")),
-            (self.auto_page.clone(), "auto", tr("Automation")),
-            (self.system_page(), "system", tr("System")),
+            (
+                self.basic_page(),
+                "basic",
+                tr("Basic"),
+                "video-display-symbolic",
+            ),
+            (
+                self.color_page(),
+                "color",
+                tr("Advanced Color"),
+                "preferences-color-symbolic",
+            ),
+            (
+                self.profile_page.clone(),
+                "profile",
+                tr("Profiles"),
+                "starred-symbolic",
+            ),
+            (
+                self.auto_page.clone(),
+                "auto",
+                tr("Automation"),
+                "alarm-symbolic",
+            ),
+            (
+                self.system_page(),
+                "system",
+                tr("System"),
+                "emblem-system-symbolic",
+            ),
         ];
-        for (page, name, title) in pages {
+        for (page, name, title, icon) in pages {
             self.stack.add_titled(&page, Some(name), title);
+            self.sidebar.append(&sidebar_row(name, title, icon));
         }
         self.refresh_profiles();
+    }
+
+    /// Keep the selected sidebar row and the visible page the same; the row name is the page name.
+    fn connect_sidebar(&self) {
+        let stack = self.stack.clone();
+        self.sidebar.connect_row_selected(move |_, row| {
+            if let Some(row) = row {
+                stack.set_visible_child_name(&row.widget_name());
+            }
+        });
+        let sidebar = self.sidebar.clone();
+        let select = move |stack: &adw::ViewStack| {
+            let page = stack.visible_child_name().unwrap_or_default();
+            let mut rows = (0..).map_while(|index| sidebar.row_at_index(index));
+            sidebar.select_row(rows.find(|row| row.widget_name() == page).as_ref());
+        };
+        select(&self.stack);
+        self.stack.connect_visible_child_name_notify(select);
     }
 
     /// Controls stay disabled until the monitor settings have been read.
@@ -104,7 +171,16 @@ impl Ui {
 
     fn handle(self: &Rc<Self>, event: Event) {
         match event {
-            Event::Values(v) => self.show(&v),
+            Event::Values(v) => {
+                self.banner.set_revealed(false);
+                self.show(&v);
+            }
+            // Nothing has been read yet, so a passing message would leave an unexplained disabled page
+            Event::Failed(e) if !self.stack.is_sensitive() => {
+                self.banner
+                    .set_title(&glib::markup_escape_text(&format!("{e:#}")));
+                self.banner.set_revealed(true);
+            }
             Event::Failed(e) => self.show_error(&e),
             Event::Busy(is_busy) => {
                 self.spinner.set_spinning(is_busy);
@@ -148,11 +224,12 @@ impl Ui {
 
     fn basic_page(self: &Rc<Self>) -> adw::PreferencesPage {
         let page = adw::PreferencesPage::new();
+        page.add(&self.mode_group());
         self.group(
             &page,
             tr("Picture"),
             "",
-            &["mode", "brightness", "contrast", "sharpness", "lowblue"],
+            &["brightness", "contrast", "sharpness", "lowblue"],
         );
         self.group(
             &page,
@@ -163,6 +240,25 @@ impl Ui {
         self.group(&page, tr("Sound"), "", &["volume", "audio", "mute"]);
         self.group(&page, tr("Signal"), "", &["input", "scale"]);
         page
+    }
+
+    fn mode_group(self: &Rc<Self>) -> adw::PreferencesGroup {
+        let control = controls::get("mode");
+        let tiles = ModeTiles::new();
+        let ui = Rc::downgrade(self);
+        tiles.connect_picked(move |mode| {
+            if let Some(ui) = ui.upgrade() {
+                ui.changed(control, mode);
+            }
+        });
+        let group = adw::PreferencesGroup::builder()
+            .title(control.display_label())
+            .build();
+        group.add(&tiles.grid);
+        self.widgets
+            .borrow_mut()
+            .insert(control.name, Widget::Modes(tiles));
+        group
     }
 
     fn color_page(self: &Rc<Self>) -> adw::PreferencesPage {
@@ -276,8 +372,7 @@ impl Ui {
             .title(glib::markup_escape_text(title))
             .subtitle(glib::markup_escape_text(subtitle))
             .build();
-        let action = button(tr("Delete"));
-        action.add_css_class("flat");
+        let action = delete_button();
         let ui = Rc::downgrade(self);
         action.connect_clicked(move |_| {
             if let Some(ui) = ui.upgrade() {
@@ -514,13 +609,11 @@ impl Ui {
     }
 
     fn scale_row(self: &Rc<Self>, control: &'static Control) -> (gtk::Widget, Widget) {
-        let (min, max) = control.bounds();
-        let scale =
-            gtk::Scale::with_range(gtk::Orientation::Horizontal, min.into(), max.into(), 1.0);
+        let scale = widgets::slider(control);
+        widgets::ignore_wheel(&scale);
         scale.set_draw_value(true);
         scale.set_value_pos(gtk::PositionType::Right);
-        scale.set_size_request(260, -1);
-        scale.set_valign(gtk::Align::Center);
+        scale.set_size_request(320, -1);
         let ui = Rc::downgrade(self);
         scale.connect_value_changed(move |scale| {
             if let Some(ui) = ui.upgrade() {
@@ -569,11 +662,13 @@ impl Ui {
                 Widget::Scale(w) => (w.upcast_ref(), &controls::get(name).kind),
                 Widget::Combo(w) => (w.upcast_ref(), &controls::get(name).kind),
                 Widget::Switch(w) => (w.upcast_ref(), &controls::get(name).kind),
+                Widget::Modes(w) => (w.grid.upcast_ref(), &controls::get(name).kind),
             };
             as_widget.set_sensitive(value.is_some());
             let Some(value) = value else { continue };
             match (widget, kind) {
                 (Widget::Scale(w), _) => w.set_value(value.into()),
+                (Widget::Modes(w), _) => w.show(Some(value)),
                 (Widget::Switch(w), Kind::Switch { on, .. }) => w.set_active(value == *on),
                 (Widget::Combo(w), Kind::Choice(list)) => {
                     let index = list
@@ -635,8 +730,7 @@ impl Ui {
         let apply = button(tr("Apply"));
         let queue = self.queue.clone();
         apply.connect_clicked(move |_| queue.submit(Job::Apply(values.clone())));
-        let remove = button(tr("Delete"));
-        remove.add_css_class("flat");
+        let remove = delete_button();
         let ui = Rc::downgrade(self);
         remove.connect_clicked(move |_| {
             let Some(ui) = ui.upgrade() else { return };
@@ -658,10 +752,43 @@ fn button(label: &str) -> gtk::Button {
         .build()
 }
 
-/// Header bar, tab switcher and content.
-fn frame(
+fn delete_button() -> gtk::Button {
+    gtk::Button::builder()
+        .icon_name("user-trash-symbolic")
+        .tooltip_text(tr("Delete"))
+        .valign(gtk::Align::Center)
+        .css_classes(["flat", "circular"])
+        .build()
+}
+
+fn sidebar_row(name: &str, title: &str, icon: &str) -> gtk::ListBoxRow {
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    content.append(&gtk::Image::from_icon_name(icon));
+    content.append(&gtk::Label::new(Some(title)));
+    gtk::ListBoxRow::builder()
+        .name(name)
+        .child(&content)
+        .build()
+}
+
+fn sidebar_pane(sidebar: &gtk::ListBox) -> adw::ToolbarView {
+    let header = adw::HeaderBar::builder()
+        .show_end_title_buttons(false)
+        .build();
+    let view = adw::ToolbarView::builder()
+        .content(sidebar)
+        .width_request(210)
+        .css_classes(["glass-sidebar"])
+        .build();
+    view.add_top_bar(&header);
+    view
+}
+
+/// Header bar with the page title, error banner and the pages.
+fn content_pane(
     queue: &Arc<Queue>,
     spinner: &gtk::Spinner,
+    banner: &adw::Banner,
     stack: &adw::ViewStack,
     content: &impl IsA<gtk::Widget>,
 ) -> adw::ToolbarView {
@@ -669,20 +796,29 @@ fn frame(
         .icon_name("view-refresh-symbolic")
         .tooltip_text(tr("Reload monitor settings"))
         .build();
-    let queue = queue.clone();
-    reload.connect_clicked(move |_| queue.submit(Job::Read));
-    let header = adw::HeaderBar::new();
+    let jobs = queue.clone();
+    reload.connect_clicked(move |_| jobs.submit(Job::Read));
+    let jobs = queue.clone();
+    banner.connect_button_clicked(move |_| jobs.submit(Job::Read));
+    let title = adw::WindowTitle::default();
+    let shown = title.clone();
+    stack.connect_visible_child_notify(move |stack| {
+        let page = stack.visible_child().map(|child| stack.page(&child));
+        shown.set_title(&page.and_then(|page| page.title()).unwrap_or_default());
+    });
+    let header = adw::HeaderBar::builder()
+        .show_start_title_buttons(false)
+        .title_widget(&title)
+        .build();
     header.pack_start(&reload);
     header.pack_start(spinner);
-    let tabs = adw::InlineViewSwitcher::builder()
-        .stack(stack)
-        .halign(gtk::Align::Center)
-        .margin_bottom(6)
+    let view = adw::ToolbarView::builder()
+        .content(content)
+        .hexpand(true)
+        .css_classes(["glass-content"])
         .build();
-    let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
-    view.add_top_bar(&tabs);
-    view.set_content(Some(content));
+    view.add_top_bar(banner);
     view
 }
 
@@ -719,6 +855,7 @@ pub fn run() -> ExitCode {
             return;
         }
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::PreferDark);
+        widgets::install_style();
         let ui = Ui::build(app);
         ui.window.present();
         current.replace(Some(ui));
@@ -747,6 +884,7 @@ mod tests {
             "must run in dry-run mode"
         );
         adw::init().unwrap();
+        widgets::install_style();
         let app = adw::Application::builder()
             .application_id("local.ma270u.Test")
             .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)

@@ -12,17 +12,19 @@ use gtk::glib;
 use crate::controls::{self, Control, QUICK_KEYS};
 use crate::i18n::tr;
 use crate::monitor::{Monitor, Values};
+use crate::widgets::{self, ModeTiles, button_grid};
 use crate::windows::Windows;
 use crate::worker::{self, Event, Job, Queue};
-use crate::{config, profiles};
+use crate::{backdrop, config, profiles};
 
 const APP_ID: &str = "local.ma270u.Panel";
 
 struct Panel {
     window: gtk::ApplicationWindow,
     sliders: Vec<(&'static Control, gtk::Scale)>,
-    modes: Vec<(i32, gtk::ToggleButton)>,
-    current_mode: Cell<Option<i32>>,
+    modes: Rc<ModeTiles>,
+    /// Blurred screen contents beneath the panel
+    glass: gtk::Picture,
     status: gtk::Label,
     spinner: gtk::Spinner,
     /// Updating the widgets must not trigger writes
@@ -32,13 +34,9 @@ struct Panel {
 
 impl Panel {
     fn build(app: &adw::Application) -> Rc<Self> {
-        let content = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(10)
-            .margin_top(12)
-            .margin_bottom(12)
-            .margin_start(16)
-            .margin_end(16)
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 14);
+        let glass = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Fill)
             .build();
         let panel = Rc::new(Self {
             window: gtk::ApplicationWindow::builder()
@@ -46,14 +44,21 @@ impl Panel {
                 .title(tr("MA270U Panel"))
                 .decorated(false)
                 .resizable(false)
-                .child(&content)
+                .child(&sheet(&glass, &content))
+                .css_classes(["glass-panel"])
                 .build(),
             sliders: QUICK_KEYS
                 .iter()
-                .map(|name| slider(controls::get(name)))
+                .map(|name| {
+                    let control = controls::get(name);
+                    let scale = widgets::slider(control);
+                    // Until the value has been read from the monitor
+                    scale.set_sensitive(false);
+                    (control, scale)
+                })
                 .collect(),
-            modes: mode_buttons(),
-            current_mode: Cell::new(None),
+            modes: ModeTiles::new(),
+            glass,
             status: gtk::Label::builder()
                 .wrap(true)
                 .max_width_chars(30)
@@ -75,9 +80,8 @@ impl Panel {
     }
 
     fn fill(self: &Rc<Self>, content: &gtk::Box) {
-        content.append(&self.grid());
-        content.append(&heading(tr("Color Mode")));
-        content.append(&button_grid(self.modes.iter().map(|(_, button)| button)));
+        content.append(&self.slider_tile());
+        content.append(&section(tr("Color Mode"), &self.modes.grid));
         self.add_profiles(content);
         if config::is_daemon_running() {
             content.append(&self.pause_row());
@@ -86,20 +90,13 @@ impl Panel {
         content.append(&self.bottom_row());
     }
 
-    fn grid(&self) -> gtk::Grid {
-        let grid = gtk::Grid::builder()
-            .column_spacing(12)
-            .row_spacing(6)
-            .build();
-        for (row, (control, scale)) in (0..).zip(&self.sliders) {
-            let label = gtk::Label::builder()
-                .label(control.display_label())
-                .xalign(0.0)
-                .build();
-            grid.attach(&label, 0, row, 1, 1);
-            grid.attach(scale, 1, row, 1, 1);
+    fn slider_tile(&self) -> gtk::Box {
+        let tile = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        tile.add_css_class("glass-tile");
+        for (control, scale) in &self.sliders {
+            tile.append(&slider_block(control, scale));
         }
-        grid
+        tile
     }
 
     /// The busy indicator overlays the right side so that "More Settings" stays centered.
@@ -137,15 +134,19 @@ impl Panel {
             .into_iter()
             .map(|(name, values)| self.profile_button(&name, values))
             .collect();
+        let grid = button_grid(&buttons);
+        if buttons.len() <= 9 {
+            content.append(&section(tr("Profiles"), &grid));
+            return;
+        }
         // Scroll when there are many profiles so the panel does not grow taller than the screen
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
-            .max_content_height(140)
-            .child(&button_grid(&buttons))
+            .max_content_height(150)
+            .child(&grid)
             .build();
-        content.append(&heading(tr("Profiles")));
-        content.append(&scroll);
+        content.append(&section(tr("Profiles"), &scroll));
     }
 
     fn profile_button(self: &Rc<Self>, name: &str, values: Values) -> gtk::Button {
@@ -185,23 +186,20 @@ impl Panel {
             }
         });
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        row.add_css_class("glass-tile");
         row.append(&label);
         row.append(&switch);
         row
     }
 
     fn connect_modes(self: &Rc<Self>) {
-        for (mode, button) in &self.modes {
-            let (mode, panel) = (*mode, Rc::downgrade(self));
-            button.connect_clicked(move |_| {
-                let Some(panel) = panel.upgrade() else { return };
-                // Do not rewrite the current mode, to avoid flicker
-                if panel.current_mode.get() != Some(mode) {
-                    panel.status.set_visible(false);
-                    panel.queue.write("mode", mode);
-                }
-            });
-        }
+        let panel = Rc::downgrade(self);
+        self.modes.connect_picked(move |mode| {
+            if let Some(panel) = panel.upgrade() {
+                panel.status.set_visible(false);
+                panel.queue.write("mode", mode);
+            }
+        });
     }
 
     fn connect_sliders(self: &Rc<Self>) {
@@ -280,15 +278,7 @@ impl Panel {
         }
         self.is_loading.set(false);
         if !pending.contains(&"mode") {
-            self.show_mode(values.get("mode").copied());
-        }
-    }
-
-    fn show_mode(&self, current: Option<i32>) {
-        self.current_mode.set(current);
-        for (mode, button) in &self.modes {
-            button.set_sensitive(true);
-            button.set_active(Some(*mode) == current);
+            self.modes.show(values.get("mode").copied());
         }
     }
 
@@ -306,18 +296,24 @@ impl Panel {
         };
         self.window.set_opacity(0.0);
         self.window.present();
-        let window = self.window.downgrade();
+        let (window, glass) = (self.window.downgrade(), self.glass.clone());
         let deadline = Instant::now() + Duration::from_secs(1);
         glib::timeout_add_local(Duration::from_millis(10), move || {
             let Some(window) = window.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            let is_placed = windows.move_to_pointer(APP_ID).unwrap_or_else(|e| {
-                eprintln!("{e:#}");
-                true
-            });
-            if !is_placed && Instant::now() < deadline {
-                return glib::ControlFlow::Continue;
+            match windows.move_to_pointer(APP_ID) {
+                Ok(None) if Instant::now() < deadline => return glib::ControlFlow::Continue,
+                Ok(None) => {}
+                // Still transparent, so the capture shows what is beneath
+                Ok(Some(area)) => {
+                    if backdrop::is_wanted()
+                        && let Ok(shot) = windows.capture_screen(area)
+                    {
+                        glass.set_paintable(Some(&backdrop::frosted(&shot)));
+                    }
+                }
+                Err(e) => eprintln!("{e:#}"),
             }
             window.set_opacity(1.0);
             glib::ControlFlow::Break
@@ -325,49 +321,58 @@ impl Panel {
     }
 }
 
-fn heading(text: &str) -> gtk::Label {
-    let label = gtk::Label::builder().label(text).xalign(0.0).build();
-    label.add_css_class("heading");
-    label
+/// The rounded sheet that carries everything on the panel.
+fn sheet(glass: &gtk::Picture, content: &gtk::Box) -> gtk::Overlay {
+    content.add_css_class("glass-tint");
+    let sheet = backdrop::layered(glass, content);
+    sheet.add_css_class("glass-sheet");
+    if !gtk::gdk::Display::default().is_some_and(|d| d.is_composited()) {
+        sheet.add_css_class("square");
+    }
+    sheet
 }
 
-/// Buttons of equal width, three per row.
-fn button_grid<'a, W: IsA<gtk::Widget>>(buttons: impl IntoIterator<Item = &'a W>) -> gtk::Grid {
-    let grid = gtk::Grid::builder()
-        .column_homogeneous(true)
-        .column_spacing(6)
-        .row_spacing(6)
+/// Content beneath a small heading.
+fn section(title: &str, child: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let label = gtk::Label::builder().label(title).xalign(0.0).build();
+    label.add_css_class("caption-heading");
+    label.add_css_class("dim-label");
+    let section = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    section.append(&label);
+    section.append(child);
+    section
+}
+
+/// Icon, name and current value above the slider.
+fn slider_block(control: &Control, scale: &gtk::Scale) -> gtk::Box {
+    let icon = match control.name {
+        "brightness" => "display-brightness-symbolic",
+        "lowblue" => "weather-clear-night-symbolic",
+        _ => "audio-volume-high-symbolic",
+    };
+    let name = gtk::Label::builder()
+        .label(control.display_label())
+        .xalign(0.0)
+        .hexpand(true)
         .build();
-    for (index, button) in (0..).zip(buttons) {
-        grid.attach(button, index % 3, index / 3, 1, 1);
-    }
-    grid
-}
-
-/// Radio buttons for color modes; disabled until the current mode has been read.
-fn mode_buttons() -> Vec<(i32, gtk::ToggleButton)> {
-    let mut buttons: Vec<(i32, gtk::ToggleButton)> = Vec::new();
-    for mode in controls::modes() {
-        let button = gtk::ToggleButton::builder()
-            .label(mode.display_label())
-            .sensitive(false)
-            .build();
-        button.set_group(buttons.first().map(|(_, first)| first));
-        buttons.push((mode.value, button));
-    }
-    buttons
-}
-
-/// Disabled until the value has been read from the monitor.
-fn slider(control: &'static Control) -> (&'static Control, gtk::Scale) {
-    let (min, max) = control.bounds();
-    let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, min.into(), max.into(), 1.0);
-    scale.set_draw_value(true);
-    scale.set_value_pos(gtk::PositionType::Right);
-    scale.set_size_request(300, -1);
-    scale.set_hexpand(true);
-    scale.set_sensitive(false);
-    (control, scale)
+    // Unknown until the value has been read
+    let value = gtk::Label::new(Some("—"));
+    value.add_css_class("numeric");
+    value.add_css_class("dim-label");
+    let label = value.clone();
+    let show = move |scale: &gtk::Scale| label.set_label(&scale.value().round().to_string());
+    let show_change = show.clone();
+    scale.connect_value_changed(show_change);
+    // A value equal to the initial one emits no change
+    scale.connect_sensitive_notify(show);
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    header.append(&gtk::Image::from_icon_name(icon));
+    header.append(&name);
+    header.append(&value);
+    let block = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    block.append(&header);
+    block.append(scale);
+    block
 }
 
 /// Open the panel; close it if it is already open.
@@ -381,6 +386,7 @@ pub fn run() -> Result<()> {
             return;
         }
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::PreferDark);
+        widgets::install_style();
         let panel = Panel::build(app);
         panel.present();
         // Something must own Panel while the window exists; callbacks only hold weak references

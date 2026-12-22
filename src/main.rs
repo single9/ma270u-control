@@ -1,4 +1,5 @@
 mod automation;
+mod backdrop;
 mod cli;
 mod config;
 mod controls;
@@ -9,6 +10,7 @@ mod i18n;
 mod monitor;
 mod panel;
 mod profiles;
+mod widgets;
 mod windows;
 mod worker;
 

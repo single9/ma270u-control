@@ -81,6 +81,7 @@ ma270u app add mpv cinema        # switch to Cinema mode while using mpv, switch
 - Writing the USB-C configuration (`usbc-config`) has not been tested on hardware; switching it may briefly disconnect USB devices attached to the monitor.
 - After changing display scaling you have to wait about 3 seconds, during which the monitor accepts no other settings.
 - The MA270U has no PBP or KVM, so neither is offered.
+- The frosted glass background needs X11 with a compositor. The main window shows only the blurred desktop background as it was when the window opened, not other windows. Elsewhere, and in high contrast mode, it is not drawn.
 
 ## Project structure
 
@@ -94,7 +95,9 @@ ma270u app add mpv cinema        # switch to Cinema mode while using mpv, switch
 | `src/daemon.rs` | Tray icon and background service |
 | `src/panel.rs` | Small tray panel |
 | `src/worker.rs` | Background read/write thread used by the UI |
-| `src/windows.rs` | Active window detection and panel placement (X11) |
+| `src/windows.rs` | Active window detection, panel placement and screen capture (X11) |
+| `src/backdrop.rs` | Frosted glass backgrounds |
+| `src/widgets.rs`, `src/style.css` | Widgets and styling shared by the GUI and the panel |
 | `src/config.rs` | Config files, autostart and single instance |
 | `src/cli.rs`, `src/gui.rs` | Command line and GUI |
 | `src/i18n.rs` | Locale detection and `.po` parsing |

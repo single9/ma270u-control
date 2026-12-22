@@ -545,3 +545,6 @@ msgstr ""
 
 msgid "Unsupported language \"{value}\"; use auto, en or zh-TW"
 msgstr ""
+
+msgid "Unsupported pixel format"
+msgstr ""

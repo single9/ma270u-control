@@ -81,6 +81,7 @@ ma270u app add mpv cinema       # 使用 mpv 時切到電影模式，離開後�
 - USB-C 設定 (`usbc-config`) 的寫入尚未實測；切換可能讓接在螢幕上的 USB 裝置短暫斷線。
 - 切換畫面縮放後要等約 3 秒，螢幕在這段時間不接受其他設定。
 - MA270U 沒有 PBP 和 KVM，所以不提供。
+- 霧玻璃背景需要 X11 和合成器 (compositor)。主視窗只會顯示開啟視窗當時的模糊桌面背景，不含其他視窗；其他環境和高對比模式下不會繪製。
 
 ## 程式結構
 
@@ -94,7 +95,9 @@ ma270u app add mpv cinema       # 使用 mpv 時切到電影模式，離開後�
 | `src/daemon.rs` | 系統匣與背景程式 |
 | `src/panel.rs` | 系統匣的小面板 |
 | `src/worker.rs` | 介面使用的背景讀寫執行緒 |
-| `src/windows.rs` | 偵測使用中的視窗、放置小面板 (X11) |
+| `src/windows.rs` | 偵測使用中的視窗、放置小面板、擷取畫面 (X11) |
+| `src/backdrop.rs` | 霧玻璃背景 |
+| `src/widgets.rs`、`src/style.css` | 圖形介面與小面板共用的元件和樣式 |
 | `src/config.rs` | 設定檔、自動啟動與單一執行 |
 | `src/cli.rs`、`src/gui.rs` | 命令列與圖形介面 |
 | `src/i18n.rs` | 語系偵測與 `.po` 解析 |

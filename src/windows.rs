@@ -1,12 +1,31 @@
-//! Query the active window through X11. Wayland does not let applications get this information.
+//! Query windows and screen contents through X11. Wayland does not let applications get this information.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyError;
-use x11rb::protocol::xproto::{Atom, AtomEnum, ConfigureWindowAux, ConnectionExt, Window};
+use x11rb::protocol::xproto::{
+    Atom, AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt, EventMask,
+    ImageFormat, ImageOrder, Window,
+};
 use x11rb::rust_connection::RustConnection;
 
 use crate::i18n::tr;
+
+/// Position and size in screen pixels.
+#[derive(Clone, Copy)]
+pub struct Rect {
+    x: i32,
+    y: i32,
+    width: u16,
+    height: u16,
+}
+
+/// Captured picture: rows of 4-byte pixels in blue, green, red, unused order.
+pub struct Shot {
+    pub width: usize,
+    pub height: usize,
+    pub data: Vec<u8>,
+}
 
 /// Connection to the X11 server.
 pub struct Windows {
@@ -15,6 +34,8 @@ pub struct Windows {
     active: Atom,
     clients: Atom,
     work_area: Atom,
+    window_type: Atom,
+    desktop: Atom,
 }
 
 impl Windows {
@@ -36,12 +57,16 @@ impl Windows {
         let active = atom(b"_NET_ACTIVE_WINDOW")?;
         let clients = atom(b"_NET_CLIENT_LIST")?;
         let work_area = atom(b"_NET_WORKAREA")?;
+        let window_type = atom(b"_NET_WM_WINDOW_TYPE")?;
+        let desktop = atom(b"_NET_WM_WINDOW_TYPE_DESKTOP")?;
         Ok(Self {
             conn,
             root,
             active,
             clients,
             work_area,
+            window_type,
+            desktop,
         })
     }
 
@@ -85,14 +110,20 @@ impl Windows {
         Ok(Some(self.classes(w)?).filter(|c| !c.is_empty()))
     }
 
-    /// Move the window of the given class next to the pointer; returns `false` if it has not appeared yet.
-    pub fn move_to_pointer(&self, class: &str) -> Result<bool> {
+    /// First window of the given class; `None` if it has not appeared yet.
+    pub fn find(&self, class: &str) -> Result<Option<Window>> {
         let mut windows = self.list(self.clients)?.into_iter();
-        let Some(window) = windows.find(|w| {
+        Ok(windows.find(|w| {
             self.classes(*w)
                 .is_ok_and(|list| list.iter().any(|c| c == class))
-        }) else {
-            return Ok(false);
+        }))
+    }
+
+    /// Move the window of the given class next to the pointer and return its new place;
+    /// `None` if it has not appeared yet.
+    pub fn move_to_pointer(&self, class: &str) -> Result<Option<Rect>> {
+        let Some(window) = self.find(class)? else {
+            return Ok(None);
         };
         let size = self.conn.get_geometry(window)?.reply()?;
         let pointer = self.conn.query_pointer(self.root)?.reply()?;
@@ -101,7 +132,79 @@ impl Windows {
         let y = popup_origin(pointer.root_y.into(), size.height.into(), top, height);
         let place = ConfigureWindowAux::new().x(x).y(y);
         self.conn.configure_window(window, &place)?.check()?;
-        Ok(true)
+        Ok(Some(Rect {
+            x,
+            y,
+            width: size.width,
+            height: size.height,
+        }))
+    }
+
+    /// Capture part of the screen as currently displayed; fails if it is partly off-screen.
+    pub fn capture_screen(&self, area: Rect) -> Result<Shot> {
+        self.capture(self.root, area)
+    }
+
+    /// Capture the desktop background including parts covered by other windows, which needs a compositor.
+    pub fn capture_desktop(&self) -> Result<Shot> {
+        let mut windows = self.list(self.clients)?.into_iter();
+        let window = windows
+            .find(|w| self.is_desktop(*w))
+            .context(tr("Screen not found"))?;
+        let size = self.conn.get_geometry(window)?.reply()?;
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: size.width,
+            height: size.height,
+        };
+        self.capture(window, area)
+    }
+
+    fn is_desktop(&self, window: Window) -> bool {
+        self.conn
+            .get_property(false, window, self.window_type, AtomEnum::ATOM, 0, 16)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|reply| {
+                let mut types = reply.value32().into_iter().flatten();
+                types.any(|kind| kind == self.desktop)
+            })
+    }
+
+    fn capture(&self, window: Window, area: Rect) -> Result<Shot> {
+        let (x, y) = (i16::try_from(area.x)?, i16::try_from(area.y)?);
+        let format = ImageFormat::Z_PIXMAP;
+        let image = self
+            .conn
+            .get_image(format, window, x, y, area.width, area.height, !0)?
+            .reply()?;
+        let (width, height) = (usize::from(area.width), usize::from(area.height));
+        // Everything but 8 bits per channel with 4-byte pixels is too rare to support
+        ensure!(
+            matches!(image.depth, 24 | 32)
+                && self.conn.setup().image_byte_order == ImageOrder::LSB_FIRST
+                && image.data.len() == width * height * 4,
+            "{}",
+            tr("Unsupported pixel format")
+        );
+        Ok(Shot {
+            width,
+            height,
+            data: image.data,
+        })
+    }
+
+    /// Receive the position changes of a window.
+    pub fn track(self, window: Window) -> Result<Tracker> {
+        let events = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
+        self.conn
+            .change_window_attributes(window, &events)?
+            .check()?;
+        Ok(Tracker {
+            windows: self,
+            window,
+        })
     }
 
     /// Usable area excluding desktop panels: left, width, top, height.
@@ -134,6 +237,31 @@ impl Windows {
         out.sort_by_key(|s| s.to_lowercase());
         out.dedup();
         out
+    }
+}
+
+/// Follows the position of one window.
+pub struct Tracker {
+    windows: Windows,
+    window: Window,
+}
+
+impl Tracker {
+    /// Top-left corner on the screen, including the invisible border that GTK adds for shadows.
+    pub fn origin(&self) -> Result<(i32, i32)> {
+        let Windows { conn, root, .. } = &self.windows;
+        let at = conn
+            .translate_coordinates(self.window, *root, 0, 0)?
+            .reply()?;
+        Ok((at.dst_x.into(), at.dst_y.into()))
+    }
+
+    /// Wait until the window moves or resizes and return its latest position.
+    pub fn wait(&self) -> Result<(i32, i32)> {
+        self.windows.conn.wait_for_event()?;
+        // Dragging queues many events, but only the current position matters
+        while self.windows.conn.poll_for_event()?.is_some() {}
+        self.origin()
     }
 }
 
