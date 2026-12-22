@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # Debian 13 ships libadwaita 1.7, which the Ubuntu LTS runner does not have.
+    container: rust:1-trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: lint
+            run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
+          - name: test
+            run: cargo test --locked
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: apt-get update && apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev
+      - run: rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: ${{ matrix.run }}
