@@ -364,6 +364,14 @@ mod tests {
     }
 
     #[test]
+    fn saturation_boosts_colors_within_range() {
+        let [r, g, b] = saturate([120.0, 100.0, 80.0]);
+        assert!(r > 120.0 && b < 80.0 && r > g && g > b, "{r} {g} {b}");
+        assert_eq!(saturate([255.0, 0.0, 0.0]), [255.0, 0.0, 0.0]);
+        assert_eq!(saturate([0.0, 255.0, 255.0]), [0.0, 255.0, 255.0]);
+    }
+
+    #[test]
     fn empty_capture_does_not_panic() {
         let image = Image::frosted(&shot(0, 0, |_| [0; 4]));
         assert!(image.rgb().is_empty());

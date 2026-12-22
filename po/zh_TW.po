@@ -563,5 +563,11 @@ msgstr "--lang 需要指定值：auto、en 或 zh-TW"
 msgid "Unsupported language \"{value}\"; use auto, en or zh-TW"
 msgstr "不支援的語言「{value}」；請使用 auto、en 或 zh-TW"
 
+msgid "Cannot capture the screen"
+msgstr "無法擷取螢幕畫面"
+
+msgid "Cannot track the window"
+msgstr "無法追蹤視窗位置"
+
 msgid "Unsupported pixel format"
 msgstr "不支援的像素格式"

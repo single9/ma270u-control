@@ -546,5 +546,11 @@ msgstr ""
 msgid "Unsupported language \"{value}\"; use auto, en or zh-TW"
 msgstr ""
 
+msgid "Cannot capture the screen"
+msgstr ""
+
+msgid "Cannot track the window"
+msgstr ""
+
 msgid "Unsupported pixel format"
 msgstr ""

@@ -108,7 +108,7 @@ impl Bus {
         Ok(())
     }
 
-    /// to avoid interleaving with other DDC programs (including `ddcutil`).
+    /// Lock the bus to avoid interleaving with other DDC programs (including `ddcutil`).
     fn locked<T>(&mut self, action: impl FnOnce(&mut Self) -> io::Result<T>) -> io::Result<T> {
         self.lock.lock()?;
         let result = action(self);

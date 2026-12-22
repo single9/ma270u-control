@@ -200,6 +200,7 @@ mod tests {
         registers: BTreeMap<u8, u16>,
         reads: usize,
         writes: Vec<(u8, u16)>,
+        fails_writes: bool,
     }
 
     impl VcpBus for MockBus {
@@ -220,6 +221,9 @@ mod tests {
         }
 
         fn set(&mut self, code: u8, value: u16) -> io::Result<()> {
+            if self.fails_writes {
+                return Err(io::Error::other("bus error"));
+            }
             self.writes.push((code, value));
             self.registers.insert(code, value);
             Ok(())
@@ -311,6 +315,20 @@ mod tests {
             &args,
         );
         assert_eq!(error, expected);
+    }
+
+    #[test]
+    fn write_reports_bus_error_without_reading_back() {
+        let brightness = controls::get("brightness");
+        let mut monitor = scripted(&[]);
+        monitor.bus.fails_writes = true;
+        let error = error_text(monitor.write(brightness, 30));
+        let context = tf(
+            "Failed to write {label}",
+            &[("label", brightness.display_label())],
+        );
+        assert_eq!(error, format!("{context}: bus error"));
+        assert_eq!(monitor.bus.reads, 0);
     }
 
     #[test]

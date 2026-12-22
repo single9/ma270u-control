@@ -62,12 +62,14 @@ pub fn button_grid<'a, W: IsA<gtk::Widget>>(buttons: impl IntoIterator<Item = &'
 
 /// Color modes as radio buttons; disabled until the current mode has been read.
 pub struct ModeTiles {
+    /// The buttons, to put in a container.
     pub grid: gtk::Grid,
     buttons: Vec<(i32, gtk::ToggleButton)>,
     current: Cell<Option<i32>>,
 }
 
 impl ModeTiles {
+    /// Create one button per color mode, none selected.
     pub fn new() -> Rc<Self> {
         let mut buttons: Vec<(i32, gtk::ToggleButton)> = Vec::new();
         for mode in controls::modes() {

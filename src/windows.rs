@@ -22,8 +22,11 @@ pub struct Rect {
 
 /// Captured picture: rows of 4-byte pixels in blue, green, red, unused order.
 pub struct Shot {
+    /// Width in pixels.
     pub width: usize,
+    /// Height in pixels.
     pub height: usize,
+    /// `width * height` pixels, row by row from the top.
     pub data: Vec<u8>,
 }
 
@@ -143,25 +146,33 @@ impl Windows {
     /// Capture part of the screen as currently displayed; fails if it is partly off-screen.
     pub fn capture_screen(&self, area: Rect) -> Result<Shot> {
         self.capture(self.root, area)
+            .context(tr("Cannot capture the screen"))
     }
 
     /// Capture the desktop background including parts covered by other windows, which needs a compositor.
     pub fn capture_desktop(&self) -> Result<Shot> {
-        let mut windows = self.list(self.clients)?.into_iter();
+        let failed = || tr("Cannot capture the screen");
+        let mut windows = self.list(self.clients).with_context(failed)?.into_iter();
         let window = windows
             .find(|w| self.is_desktop(*w))
             .context(tr("Screen not found"))?;
-        let size = self.conn.get_geometry(window)?.reply()?;
+        let size = self
+            .conn
+            .get_geometry(window)
+            .with_context(failed)?
+            .reply()
+            .with_context(failed)?;
         let area = Rect {
             x: 0,
             y: 0,
             width: size.width,
             height: size.height,
         };
-        self.capture(window, area)
+        self.capture(window, area).with_context(failed)
     }
 
     fn is_desktop(&self, window: Window) -> bool {
+        // Errors mean the window has just closed, so it is not the desktop we want
         self.conn
             .get_property(false, window, self.window_type, AtomEnum::ATOM, 0, 16)
             .ok()
@@ -173,21 +184,19 @@ impl Windows {
     }
 
     fn capture(&self, window: Window, area: Rect) -> Result<Shot> {
-        let (x, y) = (i16::try_from(area.x)?, i16::try_from(area.y)?);
+        let failed = || tr("Cannot capture the screen");
+        let x = i16::try_from(area.x).with_context(failed)?;
+        let y = i16::try_from(area.y).with_context(failed)?;
         let format = ImageFormat::Z_PIXMAP;
         let image = self
             .conn
-            .get_image(format, window, x, y, area.width, area.height, !0)?
-            .reply()?;
+            .get_image(format, window, x, y, area.width, area.height, !0)
+            .with_context(failed)?
+            .reply()
+            .with_context(failed)?;
         let (width, height) = (usize::from(area.width), usize::from(area.height));
-        // Everything but 8 bits per channel with 4-byte pixels is too rare to support
-        ensure!(
-            matches!(image.depth, 24 | 32)
-                && self.conn.setup().image_byte_order == ImageOrder::LSB_FIRST
-                && image.data.len() == width * height * 4,
-            "{}",
-            tr("Unsupported pixel format")
-        );
+        let order = self.conn.setup().image_byte_order;
+        check_format(image.depth, order, image.data.len(), width * height)?;
         Ok(Shot {
             width,
             height,
@@ -198,9 +207,12 @@ impl Windows {
     /// Receive the position changes of a window.
     pub fn track(self, window: Window) -> Result<Tracker> {
         let events = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
+        let failed = || tr("Cannot track the window");
         self.conn
-            .change_window_attributes(window, &events)?
-            .check()?;
+            .change_window_attributes(window, &events)
+            .with_context(failed)?
+            .check()
+            .with_context(failed)?;
         Ok(Tracker {
             windows: self,
             window,
@@ -250,19 +262,34 @@ impl Tracker {
     /// Top-left corner on the screen, including the invisible border that GTK adds for shadows.
     pub fn origin(&self) -> Result<(i32, i32)> {
         let Windows { conn, root, .. } = &self.windows;
+        let failed = || tr("Cannot track the window");
         let at = conn
-            .translate_coordinates(self.window, *root, 0, 0)?
-            .reply()?;
+            .translate_coordinates(self.window, *root, 0, 0)
+            .with_context(failed)?
+            .reply()
+            .with_context(failed)?;
         Ok((at.dst_x.into(), at.dst_y.into()))
     }
 
     /// Wait until the window moves or resizes and return its latest position.
     pub fn wait(&self) -> Result<(i32, i32)> {
-        self.windows.conn.wait_for_event()?;
+        let failed = || tr("Cannot track the window");
+        let conn = &self.windows.conn;
+        conn.wait_for_event().with_context(failed)?;
         // Dragging queues many events, but only the current position matters
-        while self.windows.conn.poll_for_event()?.is_some() {}
+        while conn.poll_for_event().with_context(failed)?.is_some() {}
         self.origin()
     }
+}
+
+/// Only 8 bits per channel in 4-byte BGRX pixels is supported; everything else is too rare.
+fn check_format(depth: u8, order: ImageOrder, length: usize, pixels: usize) -> Result<()> {
+    ensure!(
+        matches!(depth, 24 | 32) && order == ImageOrder::LSB_FIRST && length == pixels * 4,
+        "{}",
+        tr("Unsupported pixel format")
+    );
+    Ok(())
 }
 
 /// Center on the pointer and shift inward past the usable area, so a click on a panel puts it flush against it.
@@ -274,6 +301,24 @@ fn popup_origin(pointer: i32, size: i32, start: i32, length: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_bgrx_images_of_the_full_size_are_accepted() {
+        let lsb = ImageOrder::LSB_FIRST;
+        for depth in [24, 32] {
+            assert!(check_format(depth, lsb, 24, 6).is_ok(), "{depth}");
+        }
+        for (depth, order, length) in [
+            (16, lsb, 24),
+            (30, lsb, 24),
+            (24, ImageOrder::MSB_FIRST, 24),
+            (24, lsb, 18),
+            (24, lsb, 28),
+        ] {
+            let error = check_format(depth, order, length, 6).unwrap_err();
+            assert_eq!(error.to_string(), tr("Unsupported pixel format"));
+        }
+    }
 
     #[test]
     fn popup_stays_inside_the_work_area() {
